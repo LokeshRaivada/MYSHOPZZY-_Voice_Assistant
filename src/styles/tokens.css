@@ -1,0 +1,121 @@
+/* ==========================================================================
+   HEITS AI VOICE ASSISTANT — DESIGN TOKENS (DARK NAVY DEFAULT + LIGHT MODE)
+   ========================================================================== */
+
+:root {
+  /* Core Dark Navy Tokens */
+  --bg: #0B1220;
+  --surface: #111A2E;
+  --surface-subtle: #16223B;
+  --surface-hover: #1B2947;
+  --border: #1F2A44;
+  --border-strong: #2C3C5E;
+
+  --primary: #3B82F6;
+  --primary-hover: #2563EB;
+  --accent: #22D3EE;
+  --success: #22C55E;
+  --warning: #F59E0B;
+  --danger: #EF4444;
+
+  --text: #E6EDF7;
+  --text-secondary: #C5D1E5;
+  --muted: #9AA8C1;
+
+  /* 8px Spacing Scale & Layout Geometry */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --card-radius: 16px;
+  --card-padding: 24px;
+
+  /* Typography */
+  --font-sans: 'Inter', 'Noto Sans Telugu', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Inter', 'Noto Sans Telugu', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(4, 9, 20, 0.25);
+  --shadow-sm: 0 4px 12px rgba(4, 9, 20, 0.28);
+  --shadow-md: 0 8px 24px rgba(4, 9, 20, 0.36);
+  --shadow-lg: 0 16px 36px rgba(4, 9, 20, 0.48);
+  --shadow-blue: 0 6px 18px rgba(59, 130, 246, 0.24);
+
+  /* Semantic Aliases */
+  --navy-950: #070D19;
+  --navy-900: #0B1220;
+  --navy-800: #111A2E;
+  --navy-700: #1F2A44;
+  --blue-600: var(--primary);
+  --blue-500: var(--primary);
+  --blue-400: #60A5FA;
+  --cyan-500: var(--accent);
+  --cyan-400: var(--accent);
+  --emerald-600: var(--success);
+  --emerald-500: var(--success);
+  --amber-500: var(--warning);
+  --rose-600: var(--danger);
+  --rose-500: var(--danger);
+  --indigo-500: #6366F1;
+
+  --bg-app: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-subtle: var(--surface-subtle);
+  --bg-hover: var(--surface-hover);
+  --bg-sidebar: #080E1B;
+  --bg-sidebar-hover: rgba(255, 255, 255, 0.06);
+  --bg-sidebar-active: linear-gradient(135deg, rgba(59, 130, 246, 0.92), rgba(34, 211, 238, 0.78));
+
+  --text-primary: var(--text);
+  --text-muted: var(--muted);
+  --text-inverse: #FFFFFF;
+  --border-color: var(--border);
+
+  --sidebar-width: 260px;
+  --sidebar-collapsed: 76px;
+  --topbar-height: 68px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: var(--card-radius);
+  --radius-xl: 20px;
+
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-med: 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme='light'] {
+  --bg: #F4F7FB;
+  --surface: #FFFFFF;
+  --surface-subtle: #EFF4FA;
+  --surface-hover: #E5EDF7;
+  --border: #DCE4F0;
+  --border-strong: #C4D0E2;
+
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --accent: #0891B2;
+  --success: #16A34A;
+  --warning: #D97706;
+  --danger: #DC2626;
+
+  --text: #0F172A;
+  --text-secondary: #334155;
+  --muted: #52627A;
+
+  --bg-app: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-subtle: var(--surface-subtle);
+  --bg-hover: var(--surface-hover);
+  --bg-sidebar: #0B1220;
+  --text-primary: var(--text);
+  --text-muted: var(--muted);
+  --border-color: var(--border);
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 22px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.10);
+  --shadow-blue: 0 6px 18px rgba(37, 99, 235, 0.20);
+}

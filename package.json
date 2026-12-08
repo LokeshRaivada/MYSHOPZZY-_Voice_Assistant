@@ -1,0 +1,23 @@
+{
+  "name": "heits-ai-voice-assistant",
+  "private": true,
+  "version": "1.0.0",
+  "description": "HEITS AI VOICE ASSISTANT - Enterprise AI Customer Support Frontend",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:vite": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "axios": "^1.8.4",
+    "lucide-react": "^0.487.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.2.0"
+  }
+}

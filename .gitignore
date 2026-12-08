@@ -1,0 +1,24 @@
+# Environment & secrets
+.env
+backend/.env
+backend/*.tmp
+*.local
+
+# Binary models, runtime storage & uploads
+backend/uploads/
+backend/models/
+backend/qdrant_storage/
+
+# Python
+__pycache__/
+*.py[cod]
+backend/venv/
+.pytest_cache/
+
+# Node / Vite
+node_modules/
+dist/
+
+# IDE
+.vscode/
+.idea/
