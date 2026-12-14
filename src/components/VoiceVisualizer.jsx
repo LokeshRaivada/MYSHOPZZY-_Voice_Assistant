@@ -1,245 +1,468 @@
 import React from 'react';
 import {
+  PhoneCall,
+  PhoneOff,
   Mic,
   MicOff,
-  Radio,
   Volume2,
   Loader2,
   AlertTriangle,
-  Wifi,
-  ShieldAlert,
-  ShieldCheck,
-  Activity,
   Globe,
+  User,
+  Radio,
+  ArrowLeftRight,
+  Square,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
+import HeitsLogo from '../assets/HeitsLogo';
 
-const STATE_CONFIG = {
-  idle: {
-    label: 'Ready',
-    desc: 'Click the microphone button or Start Conversation to begin.',
-  },
-  listening: {
-    label: 'Listening',
-    desc: 'Speak naturally — voice activity is detected automatically.',
-  },
-  user_speaking: {
-    label: 'Listening to you',
-    desc: 'Capturing your voice in real time.',
-  },
-  processing: {
-    label: 'Thinking',
-    desc: 'Understanding your question and preparing an answer.',
-  },
-  assistant_speaking: {
-    label: 'Speaking',
-    desc: 'Playing AI response. Speak anytime or click Interrupt to stop.',
-  },
-  interrupted: {
-    label: 'Interrupted',
-    desc: 'Playback stopped — ready for your new question.',
-  },
-  error: {
-    label: 'Attention Required',
-    desc: 'Check the microphone or connection notice below.',
-  },
+const CALL_STATE_LABELS = {
+  idle: 'Ready',
+  connecting: 'Connecting...',
+  listening: 'Listening...',
+  user_speaking: 'Customer speaking...',
+  processing_transcribing: 'Understanding...',
+  processing_generating: 'AI responding...',
+  assistant_speaking: 'AI speaking...',
+  interrupted: 'Listening...',
+  ended: 'Call ended.',
+  error: 'Call connection issue',
 };
 
-export function VoiceVisualizer({
+const LANGUAGE_LOCALE_BADGES = {
+  Auto: 'Tenglish Start · Auto (EN/TE/HI)',
+  English: 'English · en-IN',
+  Telugu: 'Telugu · te-IN',
+  Hindi: 'Hindi · hi-IN',
+};
+
+const VOICE_FRIENDLY_LABELS = {
+  sunny_en_social: 'Sunny · Male Sales Conversational',
+  sunny_enhi_customer: 'Sunny · Warm Customer Sales',
+  shubh_enhi_companion: 'Shubh · Male Conversational',
+  ojas_en_social: 'Ojas · Consultative Sales',
+  manan_hi_conversational: 'Manan · Male Conversational',
+  dev_en_conversational: 'Dev · Male Conversational',
+  deven_en_conversation: 'Deven · Male Warm',
+  tarun_te_narration: 'Tarun · Male Telugu',
+  tarun_hi_sales: 'Tarun · Hindi Sales Male',
+  aditya_hi_sales: 'Aditya · Hindi Sales Male',
+  shubh_hi_ecomm: 'Shubh · Hindi E-Commerce Male',
+  aditya_hi_conversational: 'Aditya · Male Conversational',
+};
+
+export function getCallStatusText({
+  callPhase,
   assistantState,
-  processingSubphase = '',
-  isSessionActive,
+  processingSubphase,
   isMuted,
-  micPermission,
-  formattedDuration,
-  connectionLabel,
-  audioLevels,
-  errorMessage,
-  ttsState = 'idle',
-  ttsNotice = '',
   voiceActivityDetected,
-  language,
-  detectedLanguage,
-  latencyMetrics = null,
-  onOrbAction,
 }) {
-  let currentMeta = STATE_CONFIG[assistantState] || STATE_CONFIG.idle;
-  if (assistantState === 'processing' && processingSubphase === 'transcribing') {
-    currentMeta = {
-      label: 'Transcribing',
-      desc: 'Converting your speech into text.',
-    };
+  if (callPhase === 'ended' || assistantState === 'ended') {
+    return CALL_STATE_LABELS.ended;
+  }
+  if (callPhase === 'connecting' || assistantState === 'connecting') {
+    return CALL_STATE_LABELS.connecting;
+  }
+  if (assistantState === 'assistant_speaking') {
+    return CALL_STATE_LABELS.assistant_speaking;
+  }
+  if (assistantState === 'processing') {
+    return processingSubphase === 'transcribing'
+      ? CALL_STATE_LABELS.processing_transcribing
+      : CALL_STATE_LABELS.processing_generating;
+  }
+  if (
+    !isMuted &&
+    (assistantState === 'user_speaking' || voiceActivityDetected)
+  ) {
+    return CALL_STATE_LABELS.user_speaking;
+  }
+  if (assistantState === 'error') {
+    return CALL_STATE_LABELS.error;
+  }
+  return CALL_STATE_LABELS.listening;
+}
+
+export function VoiceVisualizer({
+  callPhase = 'pre_call',
+  assistantState = 'idle',
+  processingSubphase = '',
+  endedCallInfo = null,
+  isSessionActive = false,
+  isMuted = false,
+  language = 'Auto',
+  detectedLanguage = 'Telugu',
+  formattedDuration = '00:00',
+  audioLevels = [],
+  aiAudioLevels = [],
+  voiceActivityDetected = false,
+  errorMessage = '',
+  ttsNotice = '',
+  customerName = '',
+  activeSpeakerId = 'tarun_te_narration',
+  clonedVoice = null,
+  callDirection = 'inbound',
+  onChangeCallDirection,
+  onStartCall,
+  onEndCall,
+  onToggleMute,
+  onInterrupt,
+  onChangeLanguage,
+}) {
+  const isInCall = callPhase === 'connecting' || callPhase === 'active' || isSessionActive;
+  const isAiSpeaking = assistantState === 'assistant_speaking';
+  const isUnderstanding =
+    assistantState === 'processing' && processingSubphase === 'transcribing';
+  const isAiResponding =
+    assistantState === 'processing' && processingSubphase !== 'transcribing';
+  const isCustomerSpeaking =
+    !isMuted &&
+    (assistantState === 'user_speaking' ||
+      (assistantState === 'listening' && voiceActivityDetected));
+  const isConnecting = callPhase === 'connecting' || assistantState === 'connecting';
+
+  const statusText = getCallStatusText({
+    callPhase,
+    assistantState,
+    processingSubphase,
+    isMuted,
+    voiceActivityDetected,
+  });
+
+  const activeVoiceLabel = clonedVoice?.voice_id
+    ? `${clonedVoice.voice_name} (Cloned Voice)`
+    : VOICE_FRIENDLY_LABELS[activeSpeakerId] || 'Sunny · Male Sales Conversational';
+
+  const localeBadge =
+    LANGUAGE_LOCALE_BADGES[language] ||
+    `${language} · ${detectedLanguage}`;
+
+  // PRE-CALL / CALL ENDED WELCOME VIEW
+  if (!isInCall) {
+    return (
+      <div className="phone-welcome-stage" aria-label="MyShopzzy AI Sales Telephone Welcome Screen">
+        <div className="phone-welcome-card">
+          <div className="phone-welcome-emblem">
+            <div className="phone-emblem-ring" />
+            <div className="phone-emblem-core">
+              <HeitsLogo size={46} />
+            </div>
+          </div>
+
+          <div className="phone-welcome-copy">
+            <span className="phone-brand-pill">MyShopzzy AI Sales Agent</span>
+            <h1 className="phone-welcome-title">MyShopzzy Sales & Demo Line</h1>
+            <p className="phone-welcome-sub">
+              Speak naturally with our MyShopzzy consultative sales agent in English,
+              Telugu, Hindi, or mixed speech about online stores, POS, shipping, and plans.
+            </p>
+          </div>
+
+          {callPhase === 'ended' && endedCallInfo && (
+            <div className="phone-ended-banner" role="status" aria-live="polite" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <CheckCircle2 size={17} color="#34d399" />
+              <span>
+                <strong>Call ended.</strong> Duration: {endedCallInfo.formattedDuration}
+                {endedCallInfo.crmInsights?.lead_status
+                  ? ` · Lead: ${endedCallInfo.crmInsights.lead_status}`
+                  : ''}
+                {endedCallInfo.crmInsights?.recommended_plan
+                  ? ` · Plan: ${endedCallInfo.crmInsights.recommended_plan}`
+                  : ''}
+              </span>
+            </div>
+          )}
+
+          {errorMessage && (
+            <div className="voice-error-box" role="alert" style={{ width: '100%' }}>
+              <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <div className="phone-precall-controls">
+            <div className="phone-lang-block">
+              <label className="phone-lang-label" htmlFor="precall-language-select">
+                <Globe size={15} color="#38bdf8" />
+                <span>Call Language</span>
+              </label>
+              <div className="phone-lang-pills" role="radiogroup" aria-label="Select call language">
+                {[
+                  { id: 'Auto', label: 'Tenglish Start · Auto (Default)' },
+                  { id: 'Telugu', label: 'Telugu (తెలుగు)' },
+                  { id: 'English', label: 'English (en-IN)' },
+                  { id: 'Hindi', label: 'Hindi (हिन्दी)' },
+                ].map((opt) => {
+                  const selected = language === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`phone-lang-pill ${selected ? 'active' : ''}`}
+                      onClick={() => onChangeLanguage?.(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <select
+                id="precall-language-select"
+                className="sr-only-select"
+                value={language}
+                onChange={(e) => onChangeLanguage?.(e.target.value)}
+                aria-label="Conversation language"
+              >
+                <option value="Auto">Tenglish Start · Auto</option>
+                <option value="Telugu">Telugu</option>
+                <option value="English">English</option>
+                <option value="Hindi">Hindi</option>
+              </select>
+            </div>
+
+            <div className="phone-lang-block">
+              <span className="phone-lang-label">Call Mode</span>
+              <div className="phone-lang-pills" role="radiogroup" aria-label="Select sales call mode">
+                {[
+                  { id: 'inbound', label: 'Inbound Enquiry' },
+                  { id: 'outbound', label: 'Outbound Sales Call' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={callDirection === opt.id}
+                    className={`phone-lang-pill ${callDirection === opt.id ? 'active' : ''}`}
+                    onClick={() => onChangeCallDirection?.(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="phone-voice-meta">
+              <Volume2 size={14} color="#7dd3fc" />
+              <span>Voice Persona: {activeVoiceLabel}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="phone-start-call-btn"
+            onClick={() => onStartCall?.(callDirection)}
+          >
+            <PhoneCall size={20} />
+            <span>{callDirection === 'outbound' ? 'Start Outbound Sales Call' : 'Start Call'}</span>
+          </button>
+        </div>
+      </div>
+    );
   }
 
-  const friendlyConnection = connectionLabel
-    ?.replace('FastAPI Ready — Click Mic or Start', 'Voice Assistant Ready')
-    ?.replace('WebSocket Live · Ollama qwen2.5:3b + RAG', 'Live Voice Active')
-    ?.replace('WebSocket Live · Gemini + RAG', 'Live Voice Active')
-    ?.replace('WebSocket Live · RAG + PostgreSQL', 'Live Voice Active')
-    ?.replace('WebSocket Reconnecting...', 'Reconnecting...')
-    ?.replace('Demo Mode — Backend Offline', 'Backend Offline');
+  // ACTIVE TWO-SPEAKER CALLING SCREEN (MYSHOPZZY AI <-> CUSTOMER ONLY, NO CHAT)
+  const aiCardStateClass = isConnecting
+    ? 'is-connecting'
+    : isAiSpeaking
+    ? 'is-speaking'
+    : isAiResponding || isUnderstanding
+    ? 'is-thinking'
+    : 'is-listening';
 
-  const permChipClass =
-    micPermission === 'granted'
-      ? 'ok'
-      : micPermission === 'denied' || micPermission === 'unsupported'
-      ? 'error'
-      : 'warn';
+  const customerCardStateClass = isMuted
+    ? 'is-muted'
+    : isCustomerSpeaking
+    ? 'is-speaking'
+    : isUnderstanding
+    ? 'is-processing'
+    : 'is-listening';
 
-  const permLabel =
-    micPermission === 'granted'
-      ? 'Mic: Granted'
-      : micPermission === 'denied'
-      ? 'Mic: Denied'
-      : micPermission === 'unsupported'
-      ? 'Mic Unsupported'
-      : 'Mic: Ready';
+  const aiCaption = isConnecting
+    ? 'Connecting call...'
+    : isAiSpeaking
+    ? 'AI speaking...'
+    : isAiResponding
+    ? 'AI responding...'
+    : isUnderstanding
+    ? 'Understanding...'
+    : 'Listening...';
 
-  const avgLevel =
-    audioLevels.reduce((sum, v) => sum + v, 0) / Math.max(1, audioLevels.length);
-  const orbStateClass = assistantState || 'idle';
-  const orbScale =
-    (assistantState === 'listening' || assistantState === 'user_speaking') && !isMuted
-      ? 1 + Math.min(0.16, (avgLevel - 6) / 200)
-      : assistantState === 'assistant_speaking'
-      ? 1 + Math.min(0.12, (avgLevel - 8) / 240)
-      : 1;
-
-  const orbTitle = !isSessionActive
-    ? 'Click to start voice conversation'
-    : assistantState === 'assistant_speaking' || assistantState === 'processing'
-    ? 'Click to interrupt assistant immediately'
-    : isMuted
-    ? 'Click to unmute microphone'
-    : 'Click to mute microphone';
-
-  const langChipText =
-    language === 'Auto' && detectedLanguage
-      ? `Auto · ${detectedLanguage}`
-      : language;
+  const customerCaption = isMuted
+    ? 'Microphone muted'
+    : isCustomerSpeaking
+    ? 'Customer speaking...'
+    : isUnderstanding
+    ? 'Understanding speech...'
+    : 'Listening to your microphone...';
 
   return (
-    <div className="voice-stage-header-wrap" style={{ display: 'contents' }}>
-      <div className="voice-stage-header">
-        <div className="voice-status-chips">
-          <span className="voice-chip">
-            <Wifi size={14} />
-            {friendlyConnection}
-          </span>
-          <span className={`voice-chip ${permChipClass}`}>
-            {micPermission === 'granted' ? (
-              <ShieldCheck size={14} />
+    <div className="phone-active-stage" aria-label="Live Two-Speaker Telephone Call">
+      {/* Top Call Bar */}
+      <div className="phone-call-topbar">
+        <div className="phone-call-status-group">
+          <span
+            className={`phone-call-status-pill ${
+              isAiSpeaking
+                ? 'ai-active'
+                : isCustomerSpeaking
+                ? 'customer-active'
+                : isConnecting
+                ? 'connecting'
+                : isUnderstanding || isAiResponding
+                ? 'thinking'
+                : 'listening'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            {isConnecting || isUnderstanding || isAiResponding ? (
+              <Loader2 size={14} className="spin-icon" />
             ) : (
-              <ShieldAlert size={14} />
+              <Radio size={14} />
             )}
-            {permLabel}
+            <span>{statusText}</span>
           </span>
-          {language && (
-            <span className="voice-chip">
-              <Globe size={13} />
-              {langChipText}
-            </span>
-          )}
-          {isSessionActive &&
-            (assistantState === 'listening' || assistantState === 'user_speaking') &&
-            !isMuted && (
-              <span
-                className={`voice-chip ${
-                  voiceActivityDetected || assistantState === 'user_speaking' ? 'ok' : ''
-                }`}
-              >
-                <Activity size={13} />
-                {assistantState === 'user_speaking' || voiceActivityDetected
-                  ? 'Speech Detected'
-                  : 'Listening'}
-              </span>
-            )}
-          {latencyMetrics && (
-            <span className="voice-chip mono tabular-nums" title="Response timings">
-              {latencyMetrics.total_ms != null
-                ? `${Math.round(latencyMetrics.total_ms)}ms`
-                : 'Ready'}
-            </span>
-          )}
+
+          <span className="phone-locale-pill">
+            <Globe size={13} />
+            <span>{localeBadge}</span>
+          </span>
         </div>
 
-        <div className="call-timer-pill tabular-nums" aria-label="Session duration">
-          {isSessionActive ? 'LIVE ' : 'TIMER '}
+        <div className="call-timer-pill tabular-nums" aria-label="Call duration">
+          <Clock size={13} style={{ marginRight: 6, verticalAlign: '-2px' }} />
           {formattedDuration}
         </div>
       </div>
 
-      <div className="voice-visualizer-center">
-        <div className={`voice-orb-shell state-${orbStateClass}`}>
-          <div className="voice-ring outer" />
-          <div className="voice-ring middle" />
-          <div className="voice-ring inner" />
-          <button
-            type="button"
-            className="voice-orb-core"
-            onClick={() => onOrbAction?.()}
-            style={{ transform: `scale(${orbScale.toFixed(3)})` }}
-            aria-label={orbTitle}
-            title={orbTitle}
+      {/* Two-Speaker Stage: MyShopzzy AI <-> Customer */}
+      <div className="two-speaker-grid">
+        {/* Speaker 1: MyShopzzy AI */}
+        <article
+          className={`speaker-card speaker-ai ${aiCardStateClass}`}
+          aria-label="MyShopzzy AI Speaker"
+          onClick={() => {
+            if (isAiSpeaking || isAiResponding) {
+              onInterrupt?.('speaker_card_interrupt');
+            }
+          }}
+          title={
+            isAiSpeaking || isAiResponding
+              ? 'Speak anytime or click to interrupt MyShopzzy AI'
+              : 'MyShopzzy AI Sales Calling Agent'
+          }
+        >
+          <div className="speaker-card-top">
+            <span className="speaker-role-tag ai">Sales Agent</span>
+            <span className="speaker-voice-tag">{activeVoiceLabel}</span>
+          </div>
+
+          <div className="speaker-avatar-wrap">
+            <div className="speaker-pulse-ring outer" />
+            <div className="speaker-pulse-ring inner" />
+            <div className="speaker-avatar-core ai">
+              <HeitsLogo size={42} />
+            </div>
+          </div>
+
+          <div className="speaker-identity">
+            <h2 className="speaker-name">MyShopzzy AI</h2>
+            <p className="speaker-state-text">{aiCaption}</p>
+          </div>
+
+          <div
+            className="speaker-waveform"
+            aria-label="MyShopzzy AI audio waveform"
           >
-            {isMuted && isSessionActive ? (
-              <MicOff size={38} />
-            ) : assistantState === 'processing' ? (
-              <Loader2 size={38} className="spin-icon" />
-            ) : assistantState === 'assistant_speaking' ? (
-              <Volume2 size={38} />
-            ) : assistantState === 'error' ? (
-              <AlertTriangle size={38} />
-            ) : (
-              <Mic size={38} />
-            )}
-          </button>
+            {aiAudioLevels.map((height, idx) => (
+              <span
+                key={idx}
+                className={`speaker-wave-bar ai ${
+                  isAiSpeaking
+                    ? 'active'
+                    : isAiResponding || isUnderstanding
+                    ? 'thinking'
+                    : 'idle'
+                }`}
+                style={{ height: `${height}px` }}
+              />
+            ))}
+          </div>
+        </article>
+
+        {/* Center Live Call Link */}
+        <div className="speaker-bridge" aria-hidden="true">
+          <div
+            className={`speaker-bridge-badge ${
+              isAiSpeaking
+                ? 'flow-ai'
+                : isCustomerSpeaking
+                ? 'flow-customer'
+                : ''
+            }`}
+          >
+            <ArrowLeftRight size={18} />
+          </div>
+          <span className="speaker-bridge-label">LIVE CALL</span>
         </div>
 
-        <div className="voice-state-readout">
-          <div className="voice-state-badge">
-            {(assistantState === 'listening' || assistantState === 'user_speaking') &&
-              !isMuted && <Radio size={14} color="#6ee7b7" />}
-            {assistantState === 'assistant_speaking' && (
-              <Volume2 size={14} color="#7dd3fc" />
-            )}
-            {assistantState === 'interrupted' && (
-              <AlertTriangle size={14} color="#fbbf24" />
-            )}
-            {assistantState === 'error' && <AlertTriangle size={14} color="#fda4af" />}
-            <span>
-              {isMuted && isSessionActive
-                ? 'Microphone Muted (Session Active)'
-                : assistantState === 'assistant_speaking' && ttsState === 'paused'
-                ? 'ASSISTANT_SPEAKING — Paused'
-                : currentMeta.label}
+        {/* Speaker 2: Customer */}
+        <article
+          className={`speaker-card speaker-customer ${customerCardStateClass}`}
+          aria-label="Customer Speaker"
+        >
+          <div className="speaker-card-top">
+            <span className="speaker-role-tag customer">Caller</span>
+            <span className={`speaker-mic-pill ${isMuted ? 'muted' : ''}`}>
+              {isMuted ? <MicOff size={12} /> : <Mic size={12} />}
+              <span>{isMuted ? 'Muted' : 'Mic On'}</span>
             </span>
           </div>
-          <p className="voice-state-desc">{currentMeta.desc}</p>
-        </div>
 
-        <div className="waveform-strip" aria-label="Voice waveform visualization">
-          {audioLevels.map((height, index) => (
-            <span
-              key={index}
-              className={`wave-bar ${
-                isMuted && isSessionActive
-                  ? 'muted'
-                  : assistantState === 'listening' || assistantState === 'user_speaking'
-                  ? 'listening'
-                  : ''
-              }`}
-              style={{ height: `${height}px` }}
-            />
-          ))}
-        </div>
+          <div className="speaker-avatar-wrap">
+            <div className="speaker-pulse-ring outer customer" />
+            <div className="speaker-pulse-ring inner customer" />
+            <div className="speaker-avatar-core customer">
+              {isMuted ? <MicOff size={34} /> : <User size={34} />}
+            </div>
+          </div>
+
+          <div className="speaker-identity">
+            <h2 className="speaker-name">You / Customer</h2>
+            <p className="speaker-state-text">
+              {customerName ? `${customerName} · ${customerCaption}` : customerCaption}
+            </p>
+          </div>
+
+          <div
+            className="speaker-waveform"
+            aria-label="Customer microphone waveform"
+          >
+            {audioLevels.map((height, idx) => (
+              <span
+                key={idx}
+                className={`speaker-wave-bar customer ${
+                  isMuted
+                    ? 'muted'
+                    : isCustomerSpeaking
+                    ? 'active'
+                    : 'idle'
+                }`}
+                style={{ height: `${height}px` }}
+              />
+            ))}
+          </div>
+        </article>
       </div>
 
       {errorMessage && (
         <div className="voice-error-box" role="alert">
-          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-          <div>
-            <strong>Voice Interface Notice:</strong> {errorMessage}
-          </div>
+          <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -249,6 +472,41 @@ export function VoiceVisualizer({
           <span>{ttsNotice}</span>
         </div>
       )}
+
+      {/* Bottom Call Dock: Mute/Unmute + Optional Interrupt + End Call */}
+      <div className="phone-call-dock" role="toolbar" aria-label="Active call controls">
+        <button
+          type="button"
+          className={`voice-btn voice-btn-mute phone-dock-btn ${isMuted ? 'muted' : ''}`}
+          onClick={() => onToggleMute?.()}
+          disabled={isConnecting}
+          aria-pressed={isMuted}
+        >
+          {isMuted ? <MicOff size={18} /> : <Mic size={18} />}
+          <span>{isMuted ? 'Unmute Mic' : 'Mute Mic'}</span>
+        </button>
+
+        {(isAiSpeaking || isAiResponding) && (
+          <button
+            type="button"
+            className="voice-btn voice-btn-interrupt phone-dock-btn"
+            onClick={() => onInterrupt?.('dock_interrupt')}
+            title="Interrupt MyShopzzy AI immediately"
+          >
+            <Square size={15} />
+            <span>Interrupt</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="voice-btn voice-btn-end phone-dock-btn phone-end-btn"
+          onClick={() => onEndCall?.()}
+        >
+          <PhoneOff size={18} />
+          <span>End Call</span>
+        </button>
+      </div>
     </div>
   );
 }

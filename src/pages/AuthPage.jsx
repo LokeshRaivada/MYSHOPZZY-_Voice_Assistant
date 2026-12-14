@@ -78,16 +78,16 @@ export function AuthPage({ onAuthSuccess }) {
   return (
     <div className="auth-shell">
       <div className="auth-split">
-        <aside className="auth-brand-panel" aria-label="HEITS Platform Overview">
+        <aside className="auth-brand-panel" aria-label="MyShopzzy Platform Overview">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 22 }}>
               <HeitsLogo size={44} />
               <div>
                 <div style={{ fontSize: '1.15rem', fontWeight: 800, letterSpacing: '-0.01em' }}>
-                  HEITS AI
+                  MyShopzzy AI
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#7dd3fc', fontWeight: 600 }}>
-                  Enterprise Voice Assistant
+                  AI Sales Calling & CRM Agent
                 </div>
               </div>
             </div>
@@ -101,11 +101,11 @@ export function AuthPage({ onAuthSuccess }) {
                 lineHeight: 1.22,
               }}
             >
-              Intelligent Voice Support. Grounded in Your Knowledge.
+              Consultative AI Sales Calls. Grounded in MyShopzzy.
             </h2>
             <p style={{ margin: '0 0 24px', fontSize: '0.88rem', color: '#cbd5e1', lineHeight: 1.6 }}>
-              Real-time multilingual voice conversations powered locally on your workstation—zero
-              external AI dependencies required.
+              Qualify sellers naturally across inbound and outbound voice calls, match their business
+              needs to Pro, Advance, or International plans, and track Hot, Warm, and Cold leads.
             </p>
 
             <ul className="auth-feature-list">
@@ -113,28 +113,28 @@ export function AuthPage({ onAuthSuccess }) {
                 <Mic size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
                   <strong style={{ color: '#fff' }}>Natural Speech Recognition:</strong> Continuous
-                  voice capture with instant barge-in interruption.
+                  multilingual capture with natural customer interruption support.
                 </span>
               </li>
               <li className="auth-feature-item">
                 <Cpu size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
-                  <strong style={{ color: '#fff' }}>Knowledge-Grounded AI:</strong> Accurate answers
-                  sourced directly from your uploaded company documents.
+                  <strong style={{ color: '#fff' }}>MyShopzzy Knowledge Base:</strong> Verified
+                  plan pricing, POS, Shiprocket/Shipmozo shipping, and objection handling.
                 </span>
               </li>
               <li className="auth-feature-item">
                 <Volume2 size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
-                  <strong style={{ color: '#fff' }}>Multilingual Voice Output:</strong> Clear,
-                  natural responses in English, Telugu, and Hindi.
+                  <strong style={{ color: '#fff' }}>Multilingual Sales Voices:</strong> Clear,
+                  conversational responses in English, Telugu, Hindi, and mixed speech.
                 </span>
               </li>
               <li className="auth-feature-item">
                 <Database size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
-                  <strong style={{ color: '#fff' }}>Private Workspaces:</strong> Dedicated customer
-                  portal access alongside team analytics and controls.
+                  <strong style={{ color: '#fff' }}>Sales Lead CRM:</strong> Automatic Hot/Warm/Cold
+                  qualification, requirements capture, and demo callback tracking.
                 </span>
               </li>
             </ul>
@@ -168,7 +168,7 @@ export function AuthPage({ onAuthSuccess }) {
             <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
               {mode === 'login'
                 ? 'Sign in with your Admin or Customer credentials.'
-                : 'Register a private Customer Portal account to talk with HEITS AI.'}
+                : 'Register a private Customer Portal account to talk with MyShopzzy AI.'}
             </p>
           </div>
 

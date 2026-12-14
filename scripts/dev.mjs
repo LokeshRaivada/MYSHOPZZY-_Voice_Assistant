@@ -64,33 +64,11 @@ function ensurePostgres() {
   });
 }
 
-function resolveOllamaCommand() {
-  const localAppData = process.env.LOCALAPPDATA || '';
-  const candidate = localAppData
-    ? path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe')
-    : '';
-  if (candidate && fs.existsSync(candidate)) return candidate;
-  return 'ollama';
-}
-
-async function ensureOllama() {
-  if (await checkHttpOk('http://127.0.0.1:11434/api/tags', 1200)) {
-    console.log('[ollama] Already running on http://127.0.0.1:11434');
-    return;
-  }
-  const cmd = resolveOllamaCommand();
-  console.log('[ollama] Starting local Ollama server...');
-  const proc = spawn(cmd, ['serve'], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  proc.unref();
-  const ready = await waitForHttp('http://127.0.0.1:11434/api/tags', 6000);
-  if (ready) {
-    console.log('[ollama] Ready on http://127.0.0.1:11434');
+async function checkQdrantStatus() {
+  if (await checkHttpOk('http://127.0.0.1:6333/collections', 1000)) {
+    console.log('[qdrant] Remote Qdrant server reachable on http://127.0.0.1:6333');
   } else {
-    console.warn('[ollama] Did not respond within 6s (AI replies will wait until Ollama is ready).');
+    console.log('[qdrant] Qdrant HTTP server not detected on :6333; using local disk Qdrant storage.');
   }
 }
 
@@ -134,7 +112,7 @@ async function main() {
     ensurePostgres();
   }
 
-  await ensureOllama();
+  await checkQdrantStatus();
 
   let backendProc = null;
   if (await checkHttpOk('http://127.0.0.1:8000/', 1500)) {

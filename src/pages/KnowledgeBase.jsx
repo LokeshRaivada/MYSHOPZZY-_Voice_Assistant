@@ -228,7 +228,7 @@ export function KnowledgeBase({
             <Info size={12} /> Document Indexing Active
           </span>
           <span>
-            Upload PDF or DOCX documents so HEITS AI can answer customer questions using vector and keyword search.
+            Upload MyShopzzy PDF or DOCX documents so MyShopzzy AI can answer pricing, feature, and objection questions accurately.
           </span>
         </div>
       </div>
@@ -369,7 +369,7 @@ export function KnowledgeBase({
                       <FileText size={28} color="var(--primary)" />
                       <strong>No documents found</strong>
                       <span>
-                        Upload a PDF or DOCX file above so HEITS AI can reference your content.
+                        Upload a PDF or DOCX file above so MyShopzzy AI can reference your product knowledge.
                       </span>
                       <button
                         type="button"
@@ -472,9 +472,9 @@ export function KnowledgeBase({
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {ragRetrievalMode && (
                 <span className="badge badge-emerald">
-                  {ragRetrievalMode === 'hybrid_vector_bm25'
-                    ? 'Hybrid Vector + BM25'
-                    : 'BM25 Keyword'}
+                  {ragRetrievalMode === 'qdrant_hybrid'
+                    ? 'Qdrant Vector + Hybrid'
+                    : 'Lexical Search'}
                 </span>
               )}
               <span className="badge badge-blue tabular-nums">
@@ -518,7 +518,8 @@ export function KnowledgeBase({
                     }}
                   >
                     <strong style={{ fontSize: '0.84rem' }}>
-                      {item.document_name} · Section #{item.chunk_index}
+                      {item.document_name}
+                      {item.page_number ? ` · p.${item.page_number}` : ''} · Section #{item.chunk_index}
                     </strong>
                     <span className="badge badge-blue tabular-nums">
                       Score: {item.score} · {item.token_count} words

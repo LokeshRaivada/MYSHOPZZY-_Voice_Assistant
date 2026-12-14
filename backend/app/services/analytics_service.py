@@ -57,9 +57,20 @@ class AnalyticsService:
             else 0.0
         )
 
-        total_customers = int(
-            self.db.execute(select(func.count(Customer.id))).scalar() or 0
-        )
+        customers_rows = list(self.db.execute(select(Customer)).scalars().all())
+        total_customers = len(customers_rows)
+        lead_breakdown: Dict[str, int] = {"Hot": 0, "Warm": 0, "Cold": 0}
+        callbacks_pending = 0
+        demos_scheduled = 0
+        for c in customers_rows:
+            ls = (getattr(c, "lead_status", None) or "Warm").strip().title()
+            if ls not in lead_breakdown:
+                lead_breakdown[ls] = 0
+            lead_breakdown[ls] += 1
+            if getattr(c, "callback_requested", False) and (getattr(c, "follow_up_status", "") or "").lower() not in {"completed", "closed"}:
+                callbacks_pending += 1
+            if "demo" in ((getattr(c, "call_outcome", None) or "").lower()):
+                demos_scheduled += 1
         total_registered_users = int(
             self.db.execute(
                 select(func.count(User.id)).where(User.role == "CUSTOMER")
@@ -115,6 +126,12 @@ class AnalyticsService:
             completed_conversations=resolved_conversations,
             knowledge_documents=knowledge_documents,
             knowledge_chunks=knowledge_chunks,
+            hot_leads=lead_breakdown.get("Hot", 0),
+            warm_leads=lead_breakdown.get("Warm", 0),
+            cold_leads=lead_breakdown.get("Cold", 0),
+            callbacks_pending=callbacks_pending,
+            demos_scheduled=demos_scheduled,
+            lead_status_breakdown=lead_breakdown,
             language_usage=language_usage,
             recent_conversations=recent_conversations,
         )
@@ -185,6 +202,31 @@ class AnalyticsService:
             )
         ]
 
+        all_customers = list(self.db.execute(select(Customer)).scalars().all())
+        lead_breakdown: Dict[str, int] = {"Hot": 0, "Warm": 0, "Cold": 0}
+        plan_counts: Dict[str, int] = defaultdict(int)
+        callbacks_pending = 0
+        demos_scheduled = 0
+        for c in all_customers:
+            ls = (getattr(c, "lead_status", None) or "Warm").strip().title()
+            lead_breakdown[ls] = lead_breakdown.get(ls, 0) + 1
+            plan = getattr(c, "interested_plan", None) or getattr(c, "recommended_plan", None) or "Not Decided"
+            plan_counts[plan] += 1
+            if getattr(c, "callback_requested", False) and (getattr(c, "follow_up_status", "") or "").lower() not in {"completed", "closed"}:
+                callbacks_pending += 1
+            if "demo" in ((getattr(c, "call_outcome", None) or "").lower()):
+                demos_scheduled += 1
+
+        total_cust_for_pct = max(1, len(all_customers))
+        plan_interest_breakdown = [
+            CategoryBreakdown(
+                name=name,
+                count=cnt,
+                percentage=round((cnt / total_cust_for_pct) * 100) if all_customers else 0,
+            )
+            for name, cnt in sorted(plan_counts.items(), key=lambda x: x[1], reverse=True)
+        ]
+
         return AnalyticsData(
             summary=AnalyticsSummary(
                 total_calls=total_calls,
@@ -195,4 +237,8 @@ class AnalyticsService:
             call_volume=call_volume,
             duration_trend=duration_trend,
             categories=categories,
+            lead_status_breakdown=lead_breakdown,
+            plan_interest_breakdown=plan_interest_breakdown,
+            callbacks_pending=callbacks_pending,
+            demos_scheduled=demos_scheduled,
         )

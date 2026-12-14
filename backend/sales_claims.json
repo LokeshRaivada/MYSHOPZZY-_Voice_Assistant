@@ -1,0 +1,22 @@
+{
+  "instant_website": {
+    "text": "website కొన్ని నిమిషాల్లోనే ready అవుతుంది",
+    "confirmed": false
+  },
+  "no_commission": {
+    "text": "MyShopzzy మీ sales మీద commission తీసుకోదు, customer payment నేరుగా మీ account కి వస్తుంది",
+    "confirmed": false
+  },
+  "gateway_note": {
+    "text": "Payment gateway charges మాత్రం gateway బట్టి ఉండొచ్చు, మా team exact గా చెప్తారు",
+    "confirmed": true
+  },
+  "free_trial": {
+    "text": "15 days free trial",
+    "confirmed": false
+  },
+  "client_examples": {
+    "text": "jewellery, vegetables, grocery shops కి websites చేశాం",
+    "confirmed": false
+  }
+}

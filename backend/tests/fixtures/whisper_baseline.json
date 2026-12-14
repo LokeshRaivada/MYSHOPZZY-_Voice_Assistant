@@ -1,0 +1,76 @@
+{
+  "engine": "faster-whisper small (cpu/int8)",
+  "sample_count": 6,
+  "avg_wer": 0.5033,
+  "avg_proper_noun_accuracy": 0.375,
+  "median_latency_ms": 7002.59,
+  "p95_latency_ms": 8322.19,
+  "results": [
+    {
+      "id": "en_indian_name_ap_village",
+      "category": "indian_english_names_locations",
+      "language": "English",
+      "detected_language": "English",
+      "reference": "Hello, my name is Raivada Lokesh calling from Anakapalle regarding HEITS software support.",
+      "hypothesis": "Hello, my name is Raiwada Lokesh calling from Anacapalli regarding Hyde Software Support.",
+      "wer": 0.2308,
+      "proper_noun_accuracy": 0.25,
+      "latency_ms": 8322.19
+    },
+    {
+      "id": "en_gmr_rajam_tadipatri",
+      "category": "indian_names_and_villages",
+      "language": "English",
+      "detected_language": "English",
+      "reference": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri.",
+      "hypothesis": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri.",
+      "wer": 0.0,
+      "proper_noun_accuracy": 1.0,
+      "latency_ms": 4712.06
+    },
+    {
+      "id": "te_lokesh_rajam",
+      "category": "telugu",
+      "language": "Telugu",
+      "detected_language": "Hindi",
+      "reference": "నమస్కారం, లోకేష్ అర్హత మరియు రాజం కార్యాలయం గురించి చెప్పండి.",
+      "hypothesis": "नमस्कारम, लोकेश अरहता बर्यु राजम कार्यालयम गुरिंची चब पन्दी",
+      "wer": 1.0,
+      "proper_noun_accuracy": 0.0,
+      "latency_ms": 6762.15
+    },
+    {
+      "id": "hi_lokesh_anakapalle",
+      "category": "hindi",
+      "language": "Hindi",
+      "detected_language": "Hindi",
+      "reference": "नमस्ते, लोकेश की योग्यता और अनकापल्ले कार्यालय के बारे में बताइए।",
+      "hypothesis": "नमस्ते लोकेश की योगिता और अन्कापल्ले कार्यालै के बारे में बताएए.",
+      "wer": 0.2174,
+      "proper_noun_accuracy": 0.5,
+      "latency_ms": 7243.02
+    },
+    {
+      "id": "codemix_te_en",
+      "category": "telugu_english_codemix",
+      "language": "Telugu",
+      "detected_language": "Telugu",
+      "reference": "Hi, Venkatesh Naidu qualification మరియు HEITS office hours చెప్పండి.",
+      "hypothesis": "సాకలార్ మాపారింిత్వంత్� bank of is a",
+      "wer": 1.0,
+      "proper_noun_accuracy": 0.0,
+      "latency_ms": 60571.05
+    },
+    {
+      "id": "codemix_hi_en",
+      "category": "hindi_english_codemix",
+      "language": "Hindi",
+      "detected_language": "Hindi",
+      "reference": "Hello, Priyanka Reddy from Srikakulam के लिए HEITS pricing details दीजिए.",
+      "hypothesis": "Hello, Priyanka Reddy from Shreeka Kulam ke liye Heights Pricing details dejiye.",
+      "wer": 0.5714,
+      "proper_noun_accuracy": 0.5,
+      "latency_ms": 5348.99
+    }
+  ]
+}

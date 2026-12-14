@@ -166,11 +166,11 @@ export const settingsApi = {
 export const voiceApi = {
   getStatus: () => apiClient.get('/voice/status'),
   sendChat: (payload) => apiClient.post('/voice/chat', payload, { timeout: 95000 }),
-  getPiperVoices: (language = null) =>
-    apiClient.get('/voice/tts/piper/voices', {
+  getSarvamVoices: (language = null) =>
+    apiClient.get('/voice/tts/voices', {
       params: language ? { language } : {},
     }),
-  transcribeAudio: (audioBlob, language = 'English') => {
+  transcribeAudio: (audioBlob, language = 'Auto') => {
     const formData = new FormData();
     formData.append('audio', audioBlob, 'recording.webm');
     formData.append('language', language);
@@ -179,18 +179,65 @@ export const voiceApi = {
       timeout: 60000,
     });
   },
-  synthesizePiper: (text, language = 'English', voiceId = null, signal = undefined) =>
+  synthesizeSarvam: (text, language = 'English', voiceId = null, signal = undefined) =>
     apiClient.post(
-      '/voice/tts/piper',
+      '/voice/tts',
       { text, language, voice_id: voiceId || undefined },
       { responseType: 'blob', timeout: 35000, signal }
     ),
-  synthesizeTts: (text, language = 'English') =>
+  synthesizeTts: (text, language = 'English', voiceId = null, signal = undefined) =>
     apiClient.post(
       '/voice/tts',
-      { text, language },
-      { responseType: 'blob', timeout: 20000 }
+      { text, language, voice_id: voiceId || undefined },
+      { responseType: 'blob', timeout: 35000, signal }
     ),
+};
+
+/**
+ * Sarvam Instant Voice Cloning (Admin-only, PostgreSQL voice_profiles backed)
+ */
+export const voiceCloningApi = {
+  getStatus: () => apiClient.get('/voice-cloning/status'),
+  listProfiles: () => apiClient.get('/voice-cloning/profiles'),
+  createProfile: ({
+    file,
+    filename,
+    voiceName,
+    language = 'English',
+    consentConfirmed = false,
+    activateImmediately = true,
+    style = 'conversational',
+    removeBackgroundNoise = true,
+  }) => {
+    const formData = new FormData();
+    formData.append('file', file, filename || file?.name || 'voice_sample.wav');
+    formData.append('voice_name', voiceName);
+    formData.append('language', language);
+    formData.append('consent_confirmed', String(Boolean(consentConfirmed)));
+    formData.append('activate_immediately', String(Boolean(activateImmediately)));
+    if (style) formData.append('style', style);
+    formData.append('remove_background_noise', String(Boolean(removeBackgroundNoise)));
+    return apiClient.post('/voice-cloning/profiles', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 65000,
+    });
+  },
+  setActive: (profileId, isActive) =>
+    apiClient.post(`/voice-cloning/profiles/${profileId}/activate`, {
+      is_active: Boolean(isActive),
+    }),
+  testSample: (profileId, { text, language = 'English', outputAudioCodec = 'mp3', pace = null }) =>
+    apiClient.post(
+      `/voice-cloning/profiles/${profileId}/test`,
+      {
+        text,
+        language,
+        output_audio_codec: outputAudioCodec,
+        ...(pace !== null && pace !== undefined ? { pace: Number(pace) } : {}),
+      },
+      { responseType: 'blob', timeout: 45000 }
+    ),
+  deleteProfile: (profileId) => apiClient.delete(`/voice-cloning/profiles/${profileId}`),
 };
 
 /**

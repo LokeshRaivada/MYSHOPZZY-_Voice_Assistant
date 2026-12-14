@@ -59,9 +59,10 @@ async def list_knowledge_documents(
 )
 async def upload_knowledge_document(
     file: UploadFile = File(...),
+    customer_id: Optional[UUID] = Query(default=None, description="Optional customer tenant scope."),
     db: Session = Depends(get_db),
 ) -> KnowledgeDocumentOut:
-    doc = await KnowledgeService(db).upload_document(file)
+    doc = await KnowledgeService(db).upload_document(file, customer_id=customer_id)
     return KnowledgeDocumentOut.model_validate(doc)
 
 
@@ -108,7 +109,7 @@ async def search_knowledge_post(
 ) -> RagSearchResponse:
     total_searched, results, retrieval_mode = await KnowledgeService(
         db
-    ).search_knowledge_hybrid(payload.query, top_k=payload.top_k)
+    ).search_knowledge_hybrid(payload.query, top_k=payload.top_k, customer_id=payload.customer_id)
     return RagSearchResponse(
         status="ok",
         implemented=True,
@@ -128,11 +129,12 @@ async def search_knowledge_post(
 async def search_knowledge_get(
     q: str = Query(..., min_length=1, max_length=1000, description="Search query."),
     top_k: int = Query(default=4, ge=1, le=20, description="Max chunks to return."),
+    customer_id: Optional[UUID] = Query(default=None, description="Optional customer filter."),
     db: Session = Depends(get_db),
 ) -> RagSearchResponse:
     total_searched, results, retrieval_mode = await KnowledgeService(
         db
-    ).search_knowledge_hybrid(q, top_k=top_k)
+    ).search_knowledge_hybrid(q, top_k=top_k, customer_id=customer_id)
     return RagSearchResponse(
         status="ok",
         implemented=True,
@@ -153,5 +155,5 @@ async def delete_knowledge_document(
     document_id: UUID,
     db: Session = Depends(get_db),
 ) -> Response:
-    KnowledgeService(db).delete_document(document_id)
+    await KnowledgeService(db).delete_document_async(document_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

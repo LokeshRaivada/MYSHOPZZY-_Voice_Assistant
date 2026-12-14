@@ -15,9 +15,23 @@ function mapApiCustomer(c) {
     phone: c.phone || '',
     email: c.email || '',
     status: c.customer_type,
-    enquiryCategory: c.enquiry_category || 'General Enquiry',
+    enquiryCategory: c.enquiry_category || 'Online Store Enquiry',
     preferredLanguage: c.preferred_language,
-    previousSummary: c.previous_summary || 'No previous conversation summary recorded.',
+    previousSummary: c.previous_summary || 'No previous sales call summary recorded.',
+    businessName: c.business_name || '',
+    businessType: c.business_type || '',
+    city: c.city || '',
+    sellingChannels: c.selling_channels || '',
+    productCount: c.product_count || '',
+    leadStatus: c.lead_status || 'Warm',
+    businessRequirements: c.business_requirements || '',
+    interestedPlan: c.interested_plan || '',
+    recommendedPlan: c.recommended_plan || '',
+    followUpStatus: c.follow_up_status || 'Pending',
+    callbackRequested: Boolean(c.callback_requested),
+    callbackPreferredTime: c.callback_preferred_time || '',
+    callOutcome: c.call_outcome || '',
+    additionalNotes: c.additional_notes || '',
     isLiveProfile: true,
   };
 }
@@ -34,6 +48,7 @@ export function Customers({
   const [loading, setLoading] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [leadFilter, setLeadFilter] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [customerPendingDelete, setCustomerPendingDelete] = useState(null);
@@ -43,8 +58,12 @@ export function Customers({
     phone: '',
     email: '',
     customer_type: 'New Customer',
-    enquiry_category: 'Project Enquiries',
+    enquiry_category: 'Online Store Enquiry',
     preferred_language: 'English',
+    business_type: '',
+    lead_status: 'Warm',
+    interested_plan: '',
+    callback_requested: false,
     previous_summary: '',
   });
 
@@ -73,19 +92,26 @@ export function Customers({
   const filteredCustomers = useMemo(() => {
     return customers.filter((cust) => {
       const matchesStatus = statusFilter === 'All' || cust.status === statusFilter;
+      const matchesLead =
+        leadFilter === 'All' ||
+        (leadFilter === 'Callbacks'
+          ? cust.callbackRequested
+          : cust.leadStatus === leadFilter);
       const matchesSearch =
         !combinedQuery ||
         String(cust.id).toLowerCase().includes(combinedQuery) ||
         cust.name.toLowerCase().includes(combinedQuery) ||
         cust.enquiryCategory.toLowerCase().includes(combinedQuery) ||
+        (cust.businessType || '').toLowerCase().includes(combinedQuery) ||
+        (cust.interestedPlan || cust.recommendedPlan || '').toLowerCase().includes(combinedQuery) ||
         cust.phone.toLowerCase().includes(combinedQuery);
-      return matchesStatus && matchesSearch;
+      return matchesStatus && matchesLead && matchesSearch;
     });
-  }, [customers, combinedQuery, statusFilter]);
+  }, [customers, combinedQuery, statusFilter, leadFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [combinedQuery, statusFilter]);
+  }, [combinedQuery, statusFilter, leadFilter]);
 
   const paginatedCustomers = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE;
@@ -101,6 +127,8 @@ export function Customers({
         ...formState,
         email: formState.email.trim() || null,
         phone: formState.phone.trim() || null,
+        business_type: formState.business_type.trim() || null,
+        interested_plan: formState.interested_plan || null,
         previous_summary: formState.previous_summary.trim() || null,
       };
       const res = await customersApi.create(payload);
@@ -111,11 +139,15 @@ export function Customers({
         phone: '',
         email: '',
         customer_type: 'New Customer',
-        enquiry_category: 'Project Enquiries',
+        enquiry_category: 'Online Store Enquiry',
         preferred_language: 'English',
+        business_type: '',
+        lead_status: 'Warm',
+        interested_plan: '',
+        callback_requested: false,
         previous_summary: '',
       });
-      onNotify?.(`Customer "${res.data.name}" saved.`);
+      onNotify?.(`Lead "${res.data.name}" saved.`);
     } catch (err) {
       onNotify?.(
         err.response?.data?.error?.message || `Failed to create customer: ${err.message}`
@@ -156,9 +188,9 @@ export function Customers({
       <div className="demo-banner">
         <div className="demo-banner-left">
           <span className="demo-tag">
-            <Info size={12} /> Customer Directory
+            <Info size={12} /> MyShopzzy Leads & CRM
           </span>
-          <span>View, search, add, or remove customer profiles and preferences.</span>
+          <span>Track Hot, Warm, and Cold leads, business types, plan recommendations, and callback follow-ups.</span>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -186,10 +218,10 @@ export function Customers({
           <div className="card-title-group">
             <h2 className="card-title">
               <Users size={18} color="#2563eb" />
-              Customer Directory ({filteredCustomers.length})
+              Sales Leads & Customers ({filteredCustomers.length})
             </h2>
             <p className="card-subtitle">
-              Caller metadata and previous enquiry summaries
+              Hot / Warm / Cold classification, requirements, plan recommendations, and follow-ups
             </p>
           </div>
         </div>
@@ -211,6 +243,20 @@ export function Customers({
 
               <select
                 className="select-control"
+                style={{ width: 'auto', minWidth: 165 }}
+                value={leadFilter}
+                onChange={(e) => setLeadFilter(e.target.value)}
+                aria-label="Filter by lead temperature"
+              >
+                <option value="All">All Leads (Hot/Warm/Cold)</option>
+                <option value="Hot">Hot Leads</option>
+                <option value="Warm">Warm Leads</option>
+                <option value="Cold">Cold Leads</option>
+                <option value="Callbacks">Callbacks Requested</option>
+              </select>
+
+              <select
+                className="select-control"
                 style={{ width: 'auto', minWidth: 180 }}
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -228,11 +274,11 @@ export function Customers({
           <table className="data-table">
             <thead>
               <tr>
-                <th>Customer</th>
-                <th>Customer ID</th>
-                <th>Phone</th>
-                <th>Status</th>
-                <th>Enquiry Category</th>
+                <th>Lead / Contact</th>
+                <th>Business & Channels</th>
+                <th>Lead Status</th>
+                <th>Plan Fit</th>
+                <th>Follow-Up / Outcome</th>
                 <th>Language</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -288,34 +334,48 @@ export function Customers({
                     cust.phone && cust.phone !== 'Not provided' ? cust.phone : null;
                   return (
                     <tr key={cust.dbId || cust.id}>
-                      <td style={{ fontWeight: 600 }}>{cust.name}</td>
-                      <td
-                        className="mono"
-                        title={String(cust.id)}
-                        style={{ fontSize: '0.78rem', color: 'var(--muted)' }}
-                      >
-                        {String(cust.id).slice(0, 12)}
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{cust.name}</div>
+                        <div className="tabular-nums" style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                          {cleanPhone || String(cust.id).slice(0, 12)}
+                        </div>
                       </td>
-                      <td
-                        className="tabular-nums"
-                        style={{ color: cleanPhone ? 'var(--text)' : 'var(--muted)' }}
-                      >
-                        {cleanPhone || '—'}
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{cust.businessType || cust.enquiryCategory}</div>
+                        {cust.sellingChannels && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>{cust.sellingChannels}</div>
+                        )}
                       </td>
                       <td>
                         <span
                           className={`badge ${
-                            cust.status === 'Returning Customer'
+                            cust.leadStatus === 'Hot'
+                              ? 'badge-rose'
+                              : cust.leadStatus === 'Cold'
                               ? 'badge-blue'
-                              : cust.status === 'New Customer'
-                              ? 'badge-emerald'
-                              : 'badge-slate'
+                              : 'badge-amber'
                           }`}
                         >
-                          {cust.status}
+                          {cust.leadStatus || 'Warm'}
                         </span>
                       </td>
-                      <td>{cust.enquiryCategory}</td>
+                      <td>
+                        {cust.interestedPlan || cust.recommendedPlan ? (
+                          <span className="badge badge-emerald">
+                            {cust.interestedPlan || cust.recommendedPlan}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--muted)' }}>—</span>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ fontSize: '0.82rem' }}>{cust.callOutcome || cust.followUpStatus}</div>
+                        {cust.callbackRequested && (
+                          <span className="badge badge-amber" style={{ marginTop: 2 }}>
+                            Callback{cust.callbackPreferredTime ? `: ${cust.callbackPreferredTime}` : ''}
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <span className="badge badge-slate">{cust.preferredLanguage}</span>
                       </td>
@@ -512,21 +572,60 @@ export function Customers({
                   </select>
                 </div>
               </div>
-              <div className="form-field">
-                <label className="form-label">Enquiry Category</label>
-                <select
-                  className="select-control"
-                  value={formState.enquiry_category}
-                  onChange={(e) =>
-                    setFormState((p) => ({ ...p, enquiry_category: e.target.value }))
-                  }
-                >
-                  <option value="HEITS Company Information">HEITS Company Information</option>
-                  <option value="Web Development Services">Web Development Services</option>
-                  <option value="AI & Software Solutions">AI & Software Solutions</option>
-                  <option value="Project Enquiries">Project Enquiries</option>
-                  <option value="Contact Information">Contact Information</option>
-                </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-field">
+                  <label className="form-label">Business Type</label>
+                  <input
+                    className="input-control"
+                    value={formState.business_type}
+                    onChange={(e) => setFormState((p) => ({ ...p, business_type: e.target.value }))}
+                    placeholder="e.g. 1 Gram Jewellery, Clothing"
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Lead Temperature</label>
+                  <select
+                    className="select-control"
+                    value={formState.lead_status}
+                    onChange={(e) => setFormState((p) => ({ ...p, lead_status: e.target.value }))}
+                  >
+                    <option value="Hot">Hot</option>
+                    <option value="Warm">Warm</option>
+                    <option value="Cold">Cold</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-field">
+                  <label className="form-label">Interested Plan</label>
+                  <select
+                    className="select-control"
+                    value={formState.interested_plan}
+                    onChange={(e) => setFormState((p) => ({ ...p, interested_plan: e.target.value }))}
+                  >
+                    <option value="">Not decided</option>
+                    <option value="Pro">Pro (₹1,999/yr)</option>
+                    <option value="Advance">Advance (₹2,999/yr)</option>
+                    <option value="International">International (₹9,599/yr)</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Enquiry Category</label>
+                  <select
+                    className="select-control"
+                    value={formState.enquiry_category}
+                    onChange={(e) =>
+                      setFormState((p) => ({ ...p, enquiry_category: e.target.value }))
+                    }
+                  >
+                    <option value="Online Store Enquiry">Online Store Enquiry</option>
+                    <option value="Pricing & Plans">Pricing & Plans</option>
+                    <option value="POS & Offline Billing">POS & Offline Billing</option>
+                    <option value="Shipping & Integrations">Shipping & Integrations</option>
+                    <option value="Demo / Callback Request">Demo / Callback Request</option>
+                    <option value="General Enquiry">General Enquiry</option>
+                  </select>
+                </div>
               </div>
             </div>
             <div className="modal-footer">

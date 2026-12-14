@@ -12,15 +12,15 @@ import {
 } from 'lucide-react';
 
 const PAGE_SUBTITLES = {
-  dashboard: 'Overview of customer conversations, resolutions, and support trends',
-  'voice-assistant': 'Natural continuous voice and text customer support',
-  'incoming-calls': 'Real-time incoming phone line activity and transcripts',
-  'live-conversations': 'Monitor active sessions and hand off to human agents',
-  conversations: 'Browse past customer transcripts and AI session summaries',
-  'knowledge-base': 'Upload and test support documents used to ground answers',
-  customers: 'Manage customer profiles, languages, and enquiry topics',
-  analytics: 'Track daily and weekly conversation volume, duration, and resolution splits',
-  settings: 'Manage AI model, speech output, knowledge search, and telephony behavior',
+  dashboard: 'Overview of MyShopzzy sales calls, Hot/Warm/Cold leads, and conversion trends',
+  'voice-assistant': 'Real-time inbound & outbound MyShopzzy sales calling agent',
+  'incoming-calls': 'Telephone line activity, Exotel call transcripts, and lead outcomes',
+  'live-conversations': 'Monitor active sales calls and coordinate sales team callbacks',
+  conversations: 'Browse past sales call transcripts, business needs, and AI summaries',
+  'knowledge-base': 'Manage MyShopzzy plans, features, FAQs, and objection knowledge',
+  customers: 'Manage business leads, Hot/Warm/Cold classification, and callbacks',
+  analytics: 'Track sales call volume, duration, plan interest, and lead pipeline',
+  settings: 'Manage Gemini AI, Bulbul sales voices, RAG search, and telephony behavior',
 };
 
 function buildNotifications(backendOnline, authUser) {
@@ -77,8 +77,8 @@ export function Header({
   authUser = null,
   onLogout,
 }) {
-  const displayName = authUser?.full_name || 'HEITS Admin';
-  const displayEmail = authUser?.email || 'admin@heits-demo.example';
+  const displayName = authUser?.full_name || 'MyShopzzy Admin';
+  const displayEmail = authUser?.email || 'shopzzysupport@heits.in';
   const displayRole = authUser?.role || 'DEMO';
   const initials = displayName
     .split(/\s+/)

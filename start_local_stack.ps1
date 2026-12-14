@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    Starts all local HEITS AI Voice Assistant runtime services in the right order:
+    Starts the HEITS AI Voice Assistant runtime services:
     1. PostgreSQL 18 (port 5432)
-    2. Ollama LLM + Embedding Server (port 11434)
+    2. Qdrant check (port 6333 if Docker Qdrant is running, or local disk Qdrant storage)
     3. FastAPI Backend + WebSocket Server (port 8000)
     4. React + Vite Frontend (port 5173)
 #>
@@ -11,9 +11,8 @@ $ErrorActionPreference = "Continue"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PgCtl = "C:\Users\raiva\postgresql\pgsql\bin\pg_ctl.exe"
 $PgData = "C:\Users\raiva\postgresql\data"
-$OllamaExe = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
 
-Write-Host "=== Starting HEITS AI Local Stack ===" -ForegroundColor Cyan
+Write-Host "=== Starting HEITS AI Stack ===" -ForegroundColor Cyan
 
 # 1. PostgreSQL 18
 if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue) {
@@ -25,15 +24,11 @@ if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyCont
     Write-Host "[WARN] pg_ctl.exe not found at $PgCtl" -ForegroundColor Red
 }
 
-# 2. Ollama
-if (Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue) {
-    Write-Host "[OK] Ollama already listening on :11434" -ForegroundColor Green
-} elseif (Test-Path $OllamaExe) {
-    Write-Host "[..] Starting Ollama server on :11434..." -ForegroundColor Yellow
-    Start-Process -FilePath $OllamaExe -ArgumentList "serve" -WindowStyle Hidden
-    Start-Sleep -Seconds 2
+# 2. Qdrant check (optional Docker container or local disk storage)
+if (Get-NetTCPConnection -LocalPort 6333 -State Listen -ErrorAction SilentlyContinue) {
+    Write-Host "[OK] Qdrant server listening on :6333" -ForegroundColor Green
 } else {
-    Write-Host "[WARN] ollama.exe not found at $OllamaExe" -ForegroundColor Red
+    Write-Host "[INFO] Qdrant HTTP :6333 not detected; backend uses persistent QDRANT_LOCAL_PATH." -ForegroundColor Gray
 }
 
 # 3. FastAPI Backend
@@ -63,7 +58,7 @@ if (Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyCont
     Write-Host "[OK] Vite frontend already listening on :5173" -ForegroundColor Green
 } else {
     Write-Host "[..] Launching React + Vite frontend on :5173..." -ForegroundColor Yellow
-    Start-Process -FilePath "powershell.exe" -WorkingDirectory $ProjectRoot -ArgumentList "-NoExit", "-Command", "npm run dev"
+    Start-Process -FilePath "powershell.exe" -WorkingDirectory $ProjectRoot -ArgumentList "-NoExit", "-Command", "npm run dev:vite"
 }
 
 Write-Host ""

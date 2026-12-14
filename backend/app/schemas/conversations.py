@@ -36,6 +36,12 @@ class ConversationSummaryUpsert(BaseModel):
     resolution_status: Optional[str] = Field(default=None, max_length=40)
     sentiment: Optional[str] = Field(default=None, max_length=40)
     enquiry_category: Optional[str] = Field(default=None, max_length=120)
+    lead_status: Optional[str] = Field(default=None, max_length=20)
+    business_type: Optional[str] = Field(default=None, max_length=120)
+    recommended_plan: Optional[str] = Field(default=None, max_length=60)
+    call_outcome: Optional[str] = Field(default=None, max_length=80)
+    callback_requested: bool = False
+    callback_preferred_time: Optional[str] = Field(default=None, max_length=120)
 
 
 class ConversationSummaryOut(BaseModel):
@@ -49,6 +55,12 @@ class ConversationSummaryOut(BaseModel):
     resolution_status: Optional[str] = None
     sentiment: Optional[str] = None
     enquiry_category: Optional[str] = None
+    lead_status: Optional[str] = None
+    business_type: Optional[str] = None
+    recommended_plan: Optional[str] = None
+    call_outcome: Optional[str] = None
+    callback_requested: bool = False
+    callback_preferred_time: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

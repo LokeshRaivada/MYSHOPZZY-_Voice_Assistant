@@ -370,9 +370,9 @@ def test_settings_get_and_update(api_client: TestClient):
     assert res_get.status_code == 200
     body = res_get.json()
     assert body["implemented"] is True
-    assert body["settings"]["ai_model"] == "qwen2.5:3b"
-    assert body["settings"]["stt_provider"] == "faster-whisper"
-    assert body["settings"]["tts_provider"] == "piper"
+    assert body["settings"]["ai_model"] == "gemini-2.5-flash"
+    assert body["settings"]["stt_provider"] == "sarvam-saaras-v4"
+    assert body["settings"]["tts_provider"] == "sarvam-bulbul-v4-flash"
 
     # Legacy cloud providers must be rejected
     bad_put = api_client.put(
@@ -621,8 +621,9 @@ def test_gemini_rag_multilingual_error_handling_and_reopen(
     import httpx
     from docx import Document as DocxDocument
     from app.api.routes import voice_ws as voice_ws_module
-    from app.services import tts_service as tts_module
+    from app.services import sarvam_tts_service as tts_module
     from app.services import voice_orchestrator as orch_module
+    from app.services.gemini_service import GeminiServiceError
 
     # Upload a DOCX document for RAG grounding
     buf = io.BytesIO()
@@ -647,50 +648,20 @@ def test_gemini_rag_multilingual_error_handling_and_reopen(
     )
     monkeypatch.setattr(voice_ws_module, "SessionLocal", TestingSessionLocal)
 
-    # Mock httpx.AsyncClient used by _call_gemini
-    captured_requests = []
     mock_mode = {"state": "ok"}
+    captured_calls = []
 
-    class MockAsyncClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    async def fake_generate_gemini_chat(**kwargs):
+        captured_calls.append(kwargs)
+        if mock_mode["state"] == "invalid_key":
+            raise GeminiServiceError("INVALID_GEMINI_API_KEY", "Invalid Gemini API key.")
+        if mock_mode["state"] == "rate_limit":
+            raise GeminiServiceError("GEMINI_RATE_LIMITED", "Rate limited.")
+        if mock_mode["state"] == "timeout":
+            raise GeminiServiceError("GEMINI_TIMEOUT", "Timed out.")
+        return "HEITS builds React.js web apps and Gemini AI voice assistants."
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, url, headers=None, json=None):
-            captured_requests.append({"url": url, "headers": headers, "json": json})
-            if mock_mode["state"] == "invalid_key":
-                return httpx.Response(
-                    400,
-                    json={"error": {"message": "API_KEY_INVALID"}},
-                )
-            if mock_mode["state"] == "rate_limit":
-                return httpx.Response(429, json={"error": {"message": "Rate limited"}})
-            if mock_mode["state"] == "timeout":
-                raise httpx.TimeoutException("Timed out")
-            return httpx.Response(
-                200,
-                json={
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [
-                                    {
-                                        "text": "HEITS builds React.js web apps and Gemini AI voice assistants."
-                                    }
-                                ]
-                            }
-                        }
-                    ]
-                },
-            )
-
-    monkeypatch.setattr(orch_module.httpx, "AsyncClient", MockAsyncClient)
-    monkeypatch.setattr(orch_module.settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(orch_module, "generate_gemini_chat", fake_generate_gemini_chat)
     monkeypatch.setattr(orch_module.settings, "GEMINI_API_KEY", "test-fake-key-never-logged")
     monkeypatch.setattr(orch_module.settings, "GEMINI_MODEL", "gemini-2.5-flash")
 
@@ -727,10 +698,7 @@ def test_gemini_rag_multilingual_error_handling_and_reopen(
         assert ai_res["mode"] == "gemini"
         assert ai_res["grounded"] is True
         assert "Gemini" in ai_res["text"]
-
-        # Ensure key sent via header, NOT query param
-        assert "test-fake-key" not in captured_requests[0]["url"]
-        assert captured_requests[0]["headers"]["x-goog-api-key"] == "test-fake-key-never-logged"
+        assert "test-fake-key" not in str(captured_calls[0])
 
         # 5. Interrupt control
         ws.send_json({"type": "interrupt"})
@@ -778,25 +746,28 @@ def test_gemini_rag_multilingual_error_handling_and_reopen(
         follow_up = ws_reopen.receive_json()
         assert follow_up["type"] == "ai_response"
         assert follow_up["language"] == "Hindi"
-        # Verify prior history was passed to Gemini contents
-        assert len(captured_requests[-1]["json"]["contents"]) >= 3
+        # Verify prior history was passed to Gemini
+        assert len(captured_calls[-1]["history"]) >= 2
 
-    # 9. Verify TTS endpoint (mocked edge_tts Communicate + unsupported language check)
+    # Verify TTS endpoint (mocked Sarvam TTS + unsupported language check)
     bad_tts = api_client.post(
         "/api/v1/voice/tts", json={"text": "Hello", "language": "Spanish"}
     )
     assert bad_tts.status_code == 400
     assert bad_tts.json()["error"]["code"] == "UNSUPPORTED_LANGUAGE"
 
-    class MockCommunicate:
-        def __init__(self, text, voice):
-            self.text = text
-            self.voice = voice
+    async def fake_sarvam_tts(text, *, language="English", voice_id=None, **kwargs):
+        return tts_module.SarvamTtsResult(
+            audio_bytes=b"ID3-FAKE-MP3-BYTES",
+            media_type="audio/mpeg",
+            provider="sarvam",
+            voice_id="kavitha_te_conversation",
+            sample_rate=22050,
+            latency_ms=12.0,
+        )
 
-        async def stream(self):
-            yield {"type": "audio", "data": b"ID3-FAKE-MP3-BYTES"}
-
-    monkeypatch.setattr(tts_module.edge_tts, "Communicate", MockCommunicate)
+    monkeypatch.setattr(voice_ws_module, "synthesize_sarvam_tts", fake_sarvam_tts)
+    monkeypatch.setattr(tts_module.settings, "SARVAM_API_KEY", "test-sarvam-key")
     ok_tts = api_client.post(
         "/api/v1/voice/tts", json={"text": "నమస్కారం", "language": "Telugu"}
     )

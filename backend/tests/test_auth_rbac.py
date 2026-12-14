@@ -392,12 +392,9 @@ def test_websocket_authentication_and_cross_customer_isolation(auth_env):
 
 
 def test_rest_text_chat_rag_and_ownership(auth_env, monkeypatch):
-    import httpx
-    from app.services import ollama_service as ollama_module
     from app.services import voice_orchestrator as orch_module
 
-    monkeypatch.setattr(orch_module.settings, "LLM_PROVIDER", "ollama")
-    monkeypatch.setattr(ollama_module.settings, "OLLAMA_MODEL", "qwen2.5:3b")
+    monkeypatch.setattr(orch_module.settings, "GEMINI_API_KEY", "test-gemini-key")
 
     client, SessionFactory = auth_env
     alice = _register_customer(client, "chat_a@heits-test.example", "Chat Alice")
@@ -426,24 +423,10 @@ def test_rest_text_chat_rag_and_ownership(auth_env, monkeypatch):
     assert up.status_code == 201
     doc_id = up.json()["id"]
 
-    class MockOllama:
-        def __init__(self, *args, **kwargs):
-            pass
+    async def fake_gemini_chat(**kwargs):
+        return "Lokesh completed B.Tech CSE at GMRIT."
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, url, json=None, **kwargs):
-            return httpx.Response(
-                200,
-                json={"message": {"role": "assistant", "content": "Lokesh completed B.Tech CSE at GMRIT."}},
-                request=httpx.Request("POST", url),
-            )
-
-    monkeypatch.setattr(ollama_module.httpx, "AsyncClient", MockOllama)
+    monkeypatch.setattr(orch_module, "generate_gemini_chat", fake_gemini_chat)
 
     chat_res = client.post(
         "/api/v1/voice/chat",

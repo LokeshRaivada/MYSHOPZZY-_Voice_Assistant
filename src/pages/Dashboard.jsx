@@ -112,8 +112,16 @@ export function Dashboard({
               label: 'Knowledge Base',
               value: `${docCount} ${docCount === 1 ? 'Doc' : 'Docs'}`,
               delta: `${chunkCount} ${chunkCount === 1 ? 'Section' : 'Sections'}`,
-              subtext: 'Indexed for answers',
+              subtext: 'MyShopzzy KB indexed',
               accent: 'blue',
+            },
+            {
+              id: 'ai-resolution-rate',
+              label: 'Hot Sales Leads',
+              value: String(s.hot_leads ?? 0),
+              delta: `${s.warm_leads ?? 0} Warm · ${s.cold_leads ?? 0} Cold`,
+              subtext: `${s.callbacks_pending ?? 0} callbacks · ${s.demos_scheduled ?? 0} demos`,
+              accent: 'indigo',
             },
           ]);
           setLiveRecent(
@@ -190,18 +198,18 @@ export function Dashboard({
         </button>
       </div>
 
-      <section className="hero-assistant-banner" aria-label="HEITS AI Voice Assistant Overview">
+      <section className="hero-assistant-banner" aria-label="MyShopzzy AI Sales Agent Overview">
         <div>
-          <h2>HEITS AI Voice Assistant</h2>
+          <h2>MyShopzzy AI Sales Calling Agent</h2>
           <p>
-            Deliver natural, responsive customer conversations across voice and text in English,
-            Telugu, and Hindi — grounded directly in your uploaded company documents.
+            Handle inbound and outbound sales calls naturally in English, Telugu, and Hindi —
+            discover seller requirements, recommend Pro, Advance, or International plans, and track Hot/Warm/Cold leads.
           </p>
           <div className="architecture-chips">
-            <span className="arch-chip">Multilingual Voice</span>
-            <span className="arch-chip">Live Speech Recognition</span>
-            <span className="arch-chip">Document-Grounded AI</span>
-            <span className="arch-chip">Neural Voice Output</span>
+            <span className="arch-chip">Inbound & Outbound Sales</span>
+            <span className="arch-chip">Hot / Warm / Cold CRM</span>
+            <span className="arch-chip">EN · TE · HI Voice</span>
+            <span className="arch-chip">Demo & Callback Routing</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

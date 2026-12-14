@@ -8,11 +8,14 @@ backend/*.tmp
 backend/uploads/
 backend/models/
 backend/qdrant_storage/
+qdrant_storage/
 
 # Python
 __pycache__/
 *.py[cod]
 backend/venv/
+venv/
+.venv/
 .pytest_cache/
 
 # Node / Vite

@@ -14,8 +14,10 @@ class KnowledgeDocumentOut(BaseModel):
 
     id: UUID
     name: str
+    document_title: Optional[str] = None
     file_type: str
     file_size_bytes: int
+    customer_id: Optional[UUID] = None
     processing_status: str
     chunk_count: int
     created_at: datetime
@@ -41,6 +43,7 @@ class DocumentChunkOut(BaseModel):
     id: UUID
     document_id: UUID
     chunk_index: int
+    page_number: Optional[int] = None
     content: str
     token_count: int
     embedding_model: Optional[str] = None
@@ -63,16 +66,18 @@ class RagSearchRequest(BaseModel):
 
     query: str = Field(..., min_length=1, max_length=1000)
     top_k: int = Field(default=4, ge=1, le=20)
+    customer_id: Optional[UUID] = None
 
 
 class RagSearchResultItem(BaseModel):
     """Single retrieved chunk with relevance score."""
 
-    chunk_id: UUID
-    document_id: UUID
+    chunk_id: UUID | str
+    document_id: UUID | str
     document_name: str
     file_type: str
     chunk_index: int
+    page_number: Optional[int] = None
     token_count: int
     score: float
     vector_score: Optional[float] = None

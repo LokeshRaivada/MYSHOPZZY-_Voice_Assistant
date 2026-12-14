@@ -1,0 +1,50 @@
+[
+  {
+    "id": "en_indian_name_ap_village",
+    "category": "indian_english_names_locations",
+    "language": "English",
+    "tts_voice": "en-IN-NeerjaNeural",
+    "reference": "Hello, my name is Raivada Lokesh calling from Anakapalle regarding HEITS software support.",
+    "proper_nouns": ["Raivada", "Lokesh", "Anakapalle", "HEITS"]
+  },
+  {
+    "id": "en_gmr_rajam_tadipatri",
+    "category": "indian_names_and_villages",
+    "language": "English",
+    "tts_voice": "en-IN-PrabhatNeural",
+    "reference": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri.",
+    "proper_nouns": ["Srinivasa", "Rao", "GMR", "Rajam", "Tadipatri"]
+  },
+  {
+    "id": "te_lokesh_rajam",
+    "category": "telugu",
+    "language": "Telugu",
+    "tts_voice": "te-IN-ShrutiNeural",
+    "reference": "నమస్కారం, లోకేష్ అర్హత మరియు రాజం కార్యాలయం గురించి చెప్పండి.",
+    "proper_nouns": ["లోకేష్", "రాజం"]
+  },
+  {
+    "id": "hi_lokesh_anakapalle",
+    "category": "hindi",
+    "language": "Hindi",
+    "tts_voice": "hi-IN-SwaraNeural",
+    "reference": "नमस्ते, लोकेश की योग्यता और अनकापल्ले कार्यालय के बारे में बताइए।",
+    "proper_nouns": ["लोकेश", "अनकापल्ले"]
+  },
+  {
+    "id": "codemix_te_en",
+    "category": "telugu_english_codemix",
+    "language": "Telugu",
+    "tts_voice": "te-IN-MohanNeural",
+    "reference": "Hi, Venkatesh Naidu qualification మరియు HEITS office hours చెప్పండి.",
+    "proper_nouns": ["Venkatesh", "Naidu", "HEITS"]
+  },
+  {
+    "id": "codemix_hi_en",
+    "category": "hindi_english_codemix",
+    "language": "Hindi",
+    "tts_voice": "hi-IN-MadhurNeural",
+    "reference": "Hello, Priyanka Reddy from Srikakulam के लिए HEITS pricing details दीजिए.",
+    "proper_nouns": ["Priyanka", "Reddy", "Srikakulam", "HEITS"]
+  }
+]

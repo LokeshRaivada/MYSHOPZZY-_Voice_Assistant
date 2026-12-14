@@ -1,10 +1,11 @@
 """Application settings loaded from environment variables via python-dotenv & Pydantic."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
-from typing import Annotated, List, Optional
+from typing import Annotated, Dict, List, Optional
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -16,7 +17,7 @@ load_dotenv(BACKEND_ROOT / ".env", override=False)
 class Settings(BaseSettings):
     """Centralized configuration for HEITS AI Voice Assistant FastAPI backend."""
 
-    APP_NAME: str = "HEITS AI Voice Assistant API"
+    APP_NAME: str = "MyShopzzy AI Sales Agent API"
     APP_VERSION: str = "0.2.0"
     APP_ENV: str = "development"
     DEBUG: bool = True
@@ -51,43 +52,61 @@ class Settings(BaseSettings):
     AUTH_AUDIT_LOG_ENABLED: bool = True
     DEFAULT_ADMIN_EMAIL: Optional[str] = None
     DEFAULT_ADMIN_PASSWORD: Optional[str] = None
-    DEFAULT_ADMIN_NAME: str = "HEITS Admin"
+    DEFAULT_ADMIN_NAME: str = "MyShopzzy Admin"
 
-    # Local Free AI Configuration (Ollama)
-    LLM_PROVIDER: str = "ollama"
-    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
-    OLLAMA_MODEL: str = "qwen2.5:3b"
-    OLLAMA_TIMEOUT_SECONDS: float = 90.0
-    OLLAMA_KEEP_ALIVE: str = "10m"
-    EMBEDDING_PROVIDER: str = "ollama"
-    OLLAMA_EMBEDDING_MODEL: str = "all-minilm"
-    EMBEDDING_TIMEOUT_SECONDS: float = 35.0
+    # Modernized Voice & AI Stack: Sarvam AI (STT/TTS) + Google Gemini (LLM/Embeddings) + Qdrant
+    SARVAM_API_KEY: Optional[str] = None
+    SARVAM_BASE_URL: str = "https://api.sarvam.ai"
+    SARVAM_STT_MODEL: str = "saaras:v4"
+    SARVAM_STT_MODE: str = "codemix"
+    SARVAM_TTS_MODEL: str = "bulbul:v4-flash"
+    SARVAM_TTS_SPEAKER_EN: str = "sunny_en_social"
+    SARVAM_TTS_SPEAKER_TE: str = "tarun_te_narration"
+    SARVAM_TTS_SPEAKER_HI: str = "tarun_hi_sales"
+    SARVAM_TTS_PACE: float = 0.98
+    TELEPHONY_TTS_SPEAKER_EN: str = "sunny_en_social"
+    TELEPHONY_TTS_SPEAKER_TE: str = "tarun_te_narration"
+    TELEPHONY_TTS_SPEAKER_HI: str = "tarun_hi_sales"
+    TELEPHONY_TTS_PACE: float = 0.96
+    TELEPHONY_TTS_TEMPERATURE: float = 0.40
+    TELEPHONY_TTS_PITCH: float = 0.0
+    TELEPHONY_USE_CLONED_VOICE: bool = False
+    ENABLE_VOICE_BACKCHANNELS: bool = True
+    VOICE_BACKCHANNEL_MIN_SPEECH_MS: int = 4000
+    SARVAM_TIMEOUT_SECONDS: float = 20.0
+    SARVAM_MAX_AUDIO_BYTES: int = 10 * 1024 * 1024
+    SARVAM_MAX_DURATION_SECONDS: float = 60.0
+    SARVAM_MIN_DURATION_SECONDS: float = 0.35
 
-    # Local Speech-to-Text (faster-whisper)
-    WHISPER_MODEL_SIZE: str = "small"
-    WHISPER_DEVICE: str = "cpu"
-    WHISPER_COMPUTE_TYPE: str = "int8"
-    WHISPER_MAX_AUDIO_BYTES: int = 10 * 1024 * 1024
-    WHISPER_MAX_DURATION_SECONDS: float = 60.0
-    WHISPER_MIN_DURATION_SECONDS: float = 0.35
-
-    # Local Text-to-Speech (Piper local neural TTS default; browser SpeechSynthesis fallback)
-    TTS_PROVIDER: str = "piper"
-    PIPER_EXECUTABLE_PATH: Optional[str] = None
-    PIPER_VOICE_MODELS_DIR: Optional[str] = str(BACKEND_ROOT / "models" / "piper")
-    PIPER_USE_CUDA: bool = False
-    PIPER_SYNTHESIS_TIMEOUT_SECONDS: float = 30.0
-    PIPER_VOICE_EN: Optional[str] = "en_US-lessac-medium"
-    PIPER_VOICE_TE: Optional[str] = "te_IN-padmavathi-medium"
-    PIPER_VOICE_HI: Optional[str] = "hi_IN-rohan-medium"
-
-    # Optional Phase 5 Integrations (Redis Memory & External LLM Providers)
-    REDIS_URL: Optional[str] = None
-    OPENAI_API_KEY: Optional[str] = None
-    GROQ_API_KEY: Optional[str] = None
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-2.5-flash"
-    DEEPGRAM_API_KEY: Optional[str] = None
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
+    GEMINI_EMBEDDING_DIMENSIONS: int = 1536
+    GEMINI_TIMEOUT_SECONDS: float = 25.0
+    GEMINI_MAX_RETRIES: int = 2
+    GEMINI_VOICE_THINKING_BUDGET: int = 0
+
+    QDRANT_URL: str = "http://127.0.0.1:6333"
+    QDRANT_API_KEY: Optional[str] = None
+    QDRANT_COLLECTION_NAME: str = "heits_knowledge_chunks"
+    QDRANT_LOCAL_PATH: str = str(BACKEND_ROOT / "qdrant_storage")
+    QDRANT_TIMEOUT_SECONDS: float = 10.0
+    RAG_TOP_K: int = 4
+    RAG_MIN_SCORE: float = 0.35
+
+    # Active primary runtime labels
+    LLM_PROVIDER: str = "gemini"
+    TTS_PROVIDER: str = "sarvam"
+    STT_PROVIDER: str = "sarvam"
+    EMBEDDING_PROVIDER: str = "gemini"
+    REDIS_URL: Optional[str] = None
+    BUSINESS_COUNT: str = "20–30"
+    BUSINESS_CATEGORIES_WITH_COUNT: str = ""
+    DEMO_HOURS: str = "10:00–19:00"
+    DEMO_START_HOUR: int = 10
+    DEMO_END_HOUR: int = 19
+    DEMO_ALLOWED_DAYS: str = "Monday-Saturday"
+    DEMO_TIMEZONE: str = "Asia/Kolkata"
 
     # Exotel Telephony Configuration (Incoming Calls & Bidirectional Voicebot Streaming)
     EXOTEL_ACCOUNT_SID: Optional[str] = None
@@ -113,6 +132,26 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
 
+    def validate_runtime_configuration(self) -> Dict[str, List[str]]:
+        """Validate required configuration at startup without logging or returning secrets."""
+        missing: List[str] = []
+        warnings: List[str] = []
+
+        if not self.DATABASE_URL:
+            missing.append("DATABASE_URL")
+        if not self.SECRET_KEY or "replace-with" in self.SECRET_KEY:
+            warnings.append("SECRET_KEY is missing or using a placeholder")
+        if not self.JWT_SECRET_KEY or "replace-with" in self.JWT_SECRET_KEY:
+            warnings.append("JWT_SECRET_KEY is missing or using a placeholder")
+        if not self.SARVAM_API_KEY:
+            warnings.append("SARVAM_API_KEY is not configured")
+        if not self.GEMINI_API_KEY:
+            warnings.append("GEMINI_API_KEY is not configured")
+        if not self.QDRANT_URL and not self.QDRANT_LOCAL_PATH:
+            missing.append("QDRANT_URL")
+
+        return {"missing": missing, "warnings": warnings}
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -121,3 +160,23 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def refresh_sarvam_api_key_from_env(current_key: Optional[str] = None) -> Optional[str]:
+    """Re-read SARVAM_API_KEY from backend/.env outside pytest so rotated keys take effect without restart."""
+    if os.getenv("PYTEST_CURRENT_TEST") is not None:
+        return None
+    env_path = BACKEND_ROOT / ".env"
+    if not env_path.is_file():
+        return None
+    try:
+        vals = dotenv_values(env_path)
+    except Exception:
+        return None
+    fresh = (vals.get("SARVAM_API_KEY") or "").strip()
+    existing = (current_key if current_key is not None else settings.SARVAM_API_KEY or "").strip()
+    if fresh and fresh != existing:
+        os.environ["SARVAM_API_KEY"] = fresh
+        settings.SARVAM_API_KEY = fresh
+        return fresh
+    return None

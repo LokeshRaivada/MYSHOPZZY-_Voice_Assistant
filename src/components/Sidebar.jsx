@@ -16,14 +16,14 @@ import {
 import HeitsLogo from '../assets/HeitsLogo';
 
 export const NAV_ITEMS = [
+  { id: 'voice-assistant', label: 'AI Sales Call', icon: Mic, badge: 'Call', roles: ['ADMIN', 'CUSTOMER'] },
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['ADMIN'] },
-  { id: 'voice-assistant', label: 'AI Voice Assistant', icon: Mic, badge: 'Voice', roles: ['ADMIN', 'CUSTOMER'] },
-  { id: 'incoming-calls', label: 'Incoming Calls', icon: PhoneIncoming, badge: 'Phone', roles: ['ADMIN'] },
-  { id: 'live-conversations', label: 'Live Conversations', icon: Radio, roles: ['ADMIN'] },
-  { id: 'conversations', label: 'Conversation History', icon: History, roles: ['ADMIN', 'CUSTOMER'] },
+  { id: 'incoming-calls', label: 'Phone Calls', icon: PhoneIncoming, badge: 'Phone', roles: ['ADMIN'] },
+  { id: 'live-conversations', label: 'Live Calls', icon: Radio, roles: ['ADMIN'] },
+  { id: 'conversations', label: 'Call History', icon: History, roles: ['ADMIN', 'CUSTOMER'] },
   { id: 'knowledge-base', label: 'Knowledge Base', icon: BookOpen, roles: ['ADMIN'] },
-  { id: 'customers', label: 'Customers', icon: Users, roles: ['ADMIN'] },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3, roles: ['ADMIN'] },
+  { id: 'customers', label: 'Leads & CRM', icon: Users, roles: ['ADMIN'] },
+  { id: 'analytics', label: 'Sales Analytics', icon: BarChart3, roles: ['ADMIN'] },
   { id: 'settings', label: 'Settings', icon: Settings, roles: ['ADMIN'] },
 ];
 
@@ -65,8 +65,8 @@ export function Sidebar({
             <HeitsLogo size={36} />
             {!collapsed && (
               <div className="sidebar-brand-text">
-                <span className="sidebar-brand-title">HEITS AI</span>
-                <span className="sidebar-brand-sub">Voice Assistant</span>
+                <span className="sidebar-brand-title">MyShopzzy AI</span>
+                <span className="sidebar-brand-sub">Sales Calling Agent</span>
               </div>
             )}
           </div>

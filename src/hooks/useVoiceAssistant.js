@@ -11,15 +11,112 @@ const BAR_COUNT = 22;
 const IDLE_BARS = Array.from({ length: BAR_COUNT }, (_, idx) =>
   6 + Math.round(Math.sin(idx * 0.6) * 2 + 2)
 );
-const VAD_SPEECH_THRESHOLD = 16;
-const VAD_REQUIRED_SPEECH_FRAMES = 3;
-const BARGE_IN_VAD_THRESHOLD = 40;
-const BARGE_IN_REQUIRED_FRAMES = 12;
-const BARGE_IN_ECHO_GUARD_MS = 450;
-const SILENCE_HANGOVER_MS = 950;
+const VAD_SPEECH_THRESHOLD = 19;
+const VAD_ONSET_MIN_MS = 100;
+const VAD_MIN_RMS = 0.022;
+const BARGE_IN_VAD_THRESHOLD = 22;
+const BARGE_IN_MIN_RMS = 0.018;
+const BARGE_IN_MIN_DURATION_MS = 400;
+const BARGE_IN_MAX_DIP_MS = 120;
+const BARGE_IN_ECHO_GUARD_MS = 180;
+const SILENCE_HANGOVER_MS = 720;
+const SHORT_SPEECH_HANGOVER_MS = 650;
+const INCOMPLETE_SILENCE_HANGOVER_MS = 1250;
+const LONG_SPEECH_MIN_MS = 850;
+
+const _INCOMPLETE_TRAIL_RE =
+  /(?:,|లో|కి|ని|ను|లోనే|ద్వారా|through|అంటే|అనేవి|మరియు|కానీ|అయితే|నుంచి|వరకు|గురించి|కోసం|తర్వాత|and|or|but|so|because|with|for|to|that|which)\s*$/i;
+const BACKCHANNEL_MIN_SPEECH_MS = 4000;
 const IDLE_ROLLOVER_MS = 8000;
 const MAX_UTTERANCE_MS = 25000;
 const MIN_UPLOAD_AUDIO_BYTES = 450;
+const STREAM_PCM_SAMPLE_RATE = 16000;
+const PCM_PREROLL_MAX_CHUNKS = 14;
+
+function downsampleFloat32ToInt16Pcm(input, inputRate, targetRate = STREAM_PCM_SAMPLE_RATE) {
+  if (!input || !input.length) {
+    return new ArrayBuffer(0);
+  }
+  const srcRate = Number(inputRate) || targetRate;
+  if (srcRate <= targetRate) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out.buffer;
+  }
+  const ratio = srcRate / targetRate;
+  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Int16Array(outLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < outLength) {
+    const nextOffsetBuffer = Math.min(
+      input.length,
+      Math.round((offsetResult + 1) * ratio)
+    );
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer; i += 1) {
+      accum += input[i];
+      count += 1;
+    }
+    const sample = count > 0 ? accum / count : 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    out[offsetResult] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    offsetResult += 1;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return out.buffer;
+}
+
+function stripSourceCitation(text) {
+  return (text || '').replace(/\s*\[[^\[\]]+?\s*·\s*#\d+\]\s*$/, '').trim();
+}
+
+function analyzeMicSpeech(analyser, freqArray, timeArray) {
+  if (!analyser || !freqArray || !freqArray.length) {
+    return { voiceBandAvg: 0, lowBandAvg: 0, rms: 0, speechBandRatio: 1 };
+  }
+  analyser.getByteFrequencyData(freqArray);
+  const sampleRate = analyser.context?.sampleRate || 48000;
+  const binHz = sampleRate / (analyser.fftSize || 256);
+
+  const minSpeechBin = Math.max(1, Math.floor(300 / binHz));
+  const maxSpeechBin = Math.min(freqArray.length - 1, Math.ceil(3400 / binHz));
+  let speechSum = 0;
+  for (let i = minSpeechBin; i <= maxSpeechBin; i += 1) {
+    speechSum += freqArray[i] || 0;
+  }
+  const voiceBandAvg =
+    maxSpeechBin >= minSpeechBin ? speechSum / (maxSpeechBin - minSpeechBin + 1) : 0;
+
+  const maxLowBin = Math.max(1, Math.min(freqArray.length - 1, Math.floor(170 / binHz)));
+  let lowSum = 0;
+  for (let i = 0; i <= maxLowBin; i += 1) {
+    lowSum += freqArray[i] || 0;
+  }
+  const lowBandAvg = lowSum / (maxLowBin + 1);
+
+  let rms = 0;
+  if (timeArray && timeArray.length) {
+    analyser.getByteTimeDomainData(timeArray);
+    let sq = 0;
+    for (let i = 0; i < timeArray.length; i += 1) {
+      const v = (timeArray[i] - 128) / 128.0;
+      sq += v * v;
+    }
+    rms = Math.sqrt(sq / timeArray.length);
+  }
+
+  return {
+    voiceBandAvg,
+    lowBandAvg,
+    rms,
+    speechBandRatio: (voiceBandAvg + 2) / (lowBandAvg + 2),
+  };
+}
 
 function getPreferredAudioMimeType() {
   if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) {
@@ -34,20 +131,30 @@ function getPreferredAudioMimeType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
 }
 
+export const CALL_LANGUAGES = ['English', 'Telugu', 'Hindi'];
+
 export const LANGUAGE_CONFIG = {
-  Auto: { label: 'Auto (Detect EN/TE/HI)', bcp47: 'auto' },
-  English: { label: 'English', bcp47: 'en-IN' },
+  English: { label: 'English (en-IN)', bcp47: 'en-IN' },
   Telugu: { label: 'Telugu (తెలుగు)', bcp47: 'te-IN' },
   Hindi: { label: 'Hindi (हिन्दी)', bcp47: 'hi-IN' },
+  Auto: { label: 'Auto (Detect EN/TE/HI)', bcp47: 'auto' },
+};
+
+export const DEFAULT_MALE_SARVAM_VOICE_BY_LANG = {
+  English: 'sunny_en_social',
+  Telugu: 'tarun_te_narration',
+  Hindi: 'tarun_hi_sales',
 };
 
 export const VOICE_STATES = {
   IDLE: 'idle',
+  CONNECTING: 'connecting',
   LISTENING: 'listening',
   USER_SPEAKING: 'user_speaking',
   PROCESSING: 'processing',
   ASSISTANT_SPEAKING: 'assistant_speaking',
   INTERRUPTED: 'interrupted',
+  ENDED: 'ended',
   ERROR: 'error',
 };
 
@@ -68,11 +175,13 @@ export function useVoiceAssistant({
   onSessionEnded,
 } = {}) {
   const [assistantState, setAssistantState] = useState(VOICE_STATES.IDLE);
+  const [callPhase, setCallPhase] = useState('pre_call'); // 'pre_call' | 'connecting' | 'active' | 'ended'
+  const [endedCallInfo, setEndedCallInfo] = useState(null);
   const [processingSubphase, setProcessingSubphase] = useState(''); // '' | 'transcribing' | 'generating'
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [language, setLanguage] = useState('English'); // 'Auto' | 'English' | 'Telugu' | 'Hindi'
-  const [detectedLanguage, setDetectedLanguage] = useState('English'); // concrete language
+  const [language, setLanguage] = useState('Auto'); // 'Auto' (Tenglish Start) | 'Telugu' | 'English' | 'Hindi'
+  const [detectedLanguage, setDetectedLanguage] = useState('Telugu'); // concrete language
   const [volume, setVolume] = useState(0.9);
   const [voiceActivityDetected, setVoiceActivityDetected] = useState(false);
   const [lastTranscript, setLastTranscript] = useState('');
@@ -92,9 +201,16 @@ export function useVoiceAssistant({
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [llmMode, setLlmMode] = useState('standby');
   const [audioLevels, setAudioLevels] = useState(IDLE_BARS);
-  const [ttsProvider, setTtsProvider] = useState('browser'); // piper | browser
-  const [piperReady, setPiperReady] = useState(false);
-  const [piperVoices, setPiperVoices] = useState([]);
+  const [aiAudioLevels, setAiAudioLevels] = useState(IDLE_BARS);
+  const [ttsProvider, setTtsProvider] = useState('sarvam'); // sarvam | browser
+  const [sarvamReady, setSarvamReady] = useState(false);
+  const [sarvamVoices, setSarvamVoices] = useState([]);
+  const [clonedVoice, setClonedVoice] = useState(null);
+  const [micNoiseControl, setMicNoiseControl] = useState({
+    echoCancellation: null,
+    noiseSuppression: null,
+    autoGainControl: null,
+  });
   const [ttsState, setTtsState] = useState('idle'); // idle | speaking | paused
   const [isTtsMuted, setIsTtsMuted] = useState(false);
   const [browserVoices, setBrowserVoices] = useState([]);
@@ -104,9 +220,7 @@ export function useVoiceAssistant({
     Hindi: '',
   });
   const [piperVoiceSelectionByLang, setPiperVoiceSelectionByLang] = useState({
-    English: '',
-    Telugu: '',
-    Hindi: '',
+    ...DEFAULT_MALE_SARVAM_VOICE_BY_LANG,
   });
   const [ttsNotice, setTtsNotice] = useState('');
   const [lastSpokenReply, setLastSpokenReply] = useState({
@@ -123,14 +237,25 @@ export function useVoiceAssistant({
   const activeAdapterRef = useRef(null);
   const piperVoicesRef = useRef([]);
   const piperReadyRef = useRef(false);
-  const ttsProviderRef = useRef('browser');
+  const ttsProviderRef = useRef('sarvam');
+  const clonedVoiceRef = useRef(null);
+  const statusLoadedRef = useRef(false);
+  const statusPromiseRef = useRef(null);
+  const activeConversationIdRef = useRef(null);
   const rafRef = useRef(null);
   const timerRef = useRef(null);
   const interruptedTimerRef = useRef(null);
-  const bargeInFramesRef = useRef(0);
+  const bargeInSpeechStartedAtRef = useRef(0);
+  const bargeInLastVoiceAtRef = useRef(0);
+  const ambientNoiseFloorRef = useRef(10);
+  const aiEchoFloorRef = useRef(18);
   const speakingStartedAtRef = useRef(0);
+  const turnTimingRef = useRef(null);
   const uttCounterRef = useRef(0);
   const activeUtteranceIdRef = useRef(null);
+  const currentTurnResponseModeRef = useRef('short');
+  const currentTurnEstimatedAudioSecRef = useRef(0);
+  const latestSttPartialRef = useRef('');
   const cancelledUtterancesRef = useRef(new Set());
   const submittedUtterancesRef = useRef(new Set());
   const streamingFallbackUsedRef = useRef(false);
@@ -145,6 +270,8 @@ export function useVoiceAssistant({
   const volumeRef = useRef(0.9);
   const browserVoiceSelectionByLangRef = useRef(browserVoiceSelectionByLang);
   const piperVoiceSelectionByLangRef = useRef(piperVoiceSelectionByLang);
+  const activeCallVoiceIdRef = useRef('shubh_enhi_companion');
+  const endDisconnectTimerRef = useRef(null);
   const lastSpokenReplyRef = useRef(lastSpokenReply);
 
   callDurationRef.current = callDuration;
@@ -152,8 +279,10 @@ export function useVoiceAssistant({
   isTtsMutedRef.current = isTtsMuted;
   ttsStateRef.current = ttsState;
   ttsProviderRef.current = ttsProvider;
-  piperReadyRef.current = piperReady;
-  piperVoicesRef.current = piperVoices;
+  piperReadyRef.current = sarvamReady;
+  piperVoicesRef.current = sarvamVoices;
+  clonedVoiceRef.current = clonedVoice;
+  activeConversationIdRef.current = activeConversationId;
   isSessionActiveRef.current = isSessionActive;
   assistantStateRef.current = assistantState;
   languageRef.current = language;
@@ -167,9 +296,9 @@ export function useVoiceAssistant({
     browserAdapterRef.current = createTtsService('browser');
   }
   if (!piperAdapterRef.current) {
-    piperAdapterRef.current = createTtsService('piper', {
+    piperAdapterRef.current = createTtsService('sarvam', {
       apiSynthesizeFn: (text, lang, voiceId, signal) =>
-        voiceApi.synthesizePiper(text, lang, voiceId, signal),
+        voiceApi.synthesizeSarvam(text, lang, voiceId, signal),
       getVoicesFn: () => piperVoicesRef.current,
     });
   }
@@ -219,55 +348,115 @@ export function useVoiceAssistant({
     piperAdapterRef.current?.setVolume?.(isTtsMuted ? 0 : volume);
   }, [volume, isTtsMuted]);
 
-  // Load default language & local Piper neural TTS availability when backend is online
+  const applyVoiceStatusMeta = useCallback((ttsMeta, fallbackClone = null) => {
+    if (!ttsMeta && !fallbackClone) return;
+    const activeClone = ttsMeta?.active_cloned_voice || fallbackClone || null;
+    const ready = Boolean(
+      ttsMeta?.ready ?? ttsMeta?.sarvam_ready ?? ttsMeta?.piper_ready ?? activeClone?.voice_id
+    );
+    const catalogVoices = (ttsMeta?.voices || []).map((v) => ({
+      voiceURI: v.voice_id,
+      voice_id: v.voice_id,
+      name: v.name,
+      language: v.language,
+      lang: v.locale,
+      localService: false,
+    }));
+    const cloneEntry = activeClone?.voice_id
+      ? [
+          {
+            voiceURI: activeClone.voice_id,
+            voice_id: activeClone.voice_id,
+            name: `${activeClone.voice_name} (Cloned Voice)`,
+            language: '',
+            lang: 'en-IN · te-IN · hi-IN',
+            localService: false,
+            isCloned: true,
+          },
+        ]
+      : [];
+    const mergedVoices = [...cloneEntry, ...catalogVoices];
+
+    setClonedVoice(activeClone);
+    clonedVoiceRef.current = activeClone;
+    setSarvamReady(ready);
+    piperReadyRef.current = ready;
+    setSarvamVoices(mergedVoices);
+    piperVoicesRef.current = mergedVoices;
+
+    if (activeClone?.voice_id) {
+      const nextSel = {
+        English: activeClone.voice_id,
+        Telugu: activeClone.voice_id,
+        Hindi: activeClone.voice_id,
+      };
+      setPiperVoiceSelectionByLang(nextSel);
+      piperVoiceSelectionByLangRef.current = nextSel;
+      activeCallVoiceIdRef.current = activeClone.voice_id;
+      voiceWsClient.updateParams({
+        tts_provider: 'sarvam',
+        voice_id: activeClone.voice_id,
+      });
+    } else if (!isSessionActiveRef.current) {
+      const targetLang =
+        languageRef.current === 'Auto' ? detectedLanguageRef.current : languageRef.current;
+      activeCallVoiceIdRef.current =
+        piperVoiceSelectionByLangRef.current[targetLang] ||
+        DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
+        'sunny_en_social';
+    }
+
+    if (
+      ready &&
+      (activeClone?.voice_id ||
+        ttsMeta?.provider === 'sarvam' ||
+        ttsMeta?.provider === 'sarvam_voice_cloning')
+    ) {
+      setTtsProvider('sarvam');
+      ttsProviderRef.current = 'sarvam';
+    }
+  }, []);
+
+  const ensureVoiceStatusLoaded = useCallback(async () => {
+    if (!backendOnline) return null;
+    if (statusLoadedRef.current && (piperReadyRef.current || clonedVoiceRef.current)) {
+      return {
+        sarvamReady: piperReadyRef.current,
+        clonedVoice: clonedVoiceRef.current,
+      };
+    }
+    if (statusPromiseRef.current) {
+      return statusPromiseRef.current;
+    }
+    const p = voiceApi
+      .getStatus()
+      .then((res) => {
+        statusLoadedRef.current = true;
+        applyVoiceStatusMeta(res.data?.tts, res.data?.cloned_voice);
+        return res.data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        statusPromiseRef.current = null;
+      });
+    statusPromiseRef.current = p;
+    return p;
+  }, [applyVoiceStatusMeta, backendOnline]);
+
+  // Load Sarvam TTS / personal cloned voice availability while keeping English (en-IN) as default conversation language
   useEffect(() => {
     if (!backendOnline) {
-      setPiperReady(false);
-      setPiperVoices([]);
+      statusLoadedRef.current = false;
+      setSarvamReady(false);
+      setSarvamVoices([]);
+      setClonedVoice(null);
+      clonedVoiceRef.current = null;
       setTtsProvider('browser');
       return undefined;
     }
-    let mounted = true;
-    settingsApi
-      .getSettings()
-      .then((res) => {
-        const savedLang = res.data?.settings?.language;
-        if (mounted && savedLang && LANGUAGE_CONFIG[savedLang]) {
-          setLanguage(savedLang);
-          if (savedLang !== 'Auto') {
-            setDetectedLanguage(savedLang);
-          }
-        }
-      })
-      .catch(() => {});
-
-    voiceApi
-      .getStatus()
-      .then((res) => {
-        if (!mounted) return;
-        const ttsMeta = res.data?.tts;
-        const ready = Boolean(ttsMeta?.piper_ready);
-        const voices = (ttsMeta?.voices || []).map((v) => ({
-          voiceURI: v.voice_id,
-          voice_id: v.voice_id,
-          name: v.name,
-          language: v.language,
-          lang: v.locale,
-          localService: true,
-        }));
-        setPiperReady(ready);
-        setPiperVoices(voices);
-        if (ready && ttsMeta?.provider === 'piper') {
-          setTtsProvider('piper');
-          ttsProviderRef.current = 'piper';
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      mounted = false;
-    };
-  }, [backendOnline]);
+    ensureVoiceStatusLoaded();
+    return undefined;
+  }, [backendOnline, ensureVoiceStatusLoaded]);
 
   // Internet connectivity listeners
   useEffect(() => {
@@ -318,7 +507,8 @@ export function useVoiceAssistant({
   }, []);
 
   const stopTtsPlayback = useCallback(() => {
-    bargeInFramesRef.current = 0;
+    bargeInSpeechStartedAtRef.current = 0;
+    bargeInLastVoiceAtRef.current = 0;
     browserAdapterRef.current?.stop();
     piperAdapterRef.current?.stop();
     setTtsState('idle');
@@ -396,7 +586,7 @@ export function useVoiceAssistant({
 
   const speakResponse = useCallback(
     async (text, lang = detectedLanguageRef.current) => {
-      const cleanText = (text || '').trim();
+      const cleanText = stripSourceCitation(text);
       const targetLang =
         lang && lang !== 'Auto' && LANGUAGE_CONFIG[lang]
           ? lang
@@ -428,18 +618,31 @@ export function useVoiceAssistant({
         return false;
       }
 
-      const usePiper =
-        ttsProviderRef.current === 'piper' && backendOnline && piperReadyRef.current;
+      await ensureVoiceStatusLoaded();
 
-      if (usePiper && piperAdapterRef.current?.isSupported()) {
-        const piperAdapter = piperAdapterRef.current;
-        activeAdapterRef.current = piperAdapter;
-        const preferredVoiceId = piperVoiceSelectionByLangRef.current[targetLang] || '';
+      const activeCloneId = clonedVoiceRef.current?.voice_id || '';
+      const hasClonedVoice = Boolean(activeCloneId);
+      const useSarvam =
+        backendOnline &&
+        (hasClonedVoice ||
+          ((ttsProviderRef.current === 'sarvam' ||
+            ttsProviderRef.current === 'sarvam_voice_cloning') &&
+            piperReadyRef.current));
+
+      if (useSarvam && piperAdapterRef.current?.isSupported()) {
+        const sarvamAdapter = piperAdapterRef.current;
+        activeAdapterRef.current = sarvamAdapter;
+        const preferredVoiceId =
+          activeCloneId ||
+          activeCallVoiceIdRef.current ||
+          piperVoiceSelectionByLangRef.current[targetLang] ||
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
+          'tarun_te_narration';
         speakingStartedAtRef.current = Date.now();
         setTtsState('speaking');
         setAssistantState(VOICE_STATES.ASSISTANT_SPEAKING);
 
-        const started = await piperAdapter.speak(cleanText, {
+        const started = await sarvamAdapter.speak(cleanText, {
           language: targetLang,
           voiceURI: preferredVoiceId,
           volume: volumeRef.current,
@@ -454,15 +657,29 @@ export function useVoiceAssistant({
           },
           onEnd: () => {
             setTtsState('idle');
-            bargeInFramesRef.current = 0;
+            bargeInSpeechStartedAtRef.current = 0;
+            bargeInLastVoiceAtRef.current = 0;
             if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
               setAssistantState(
                 isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
               );
             }
           },
-          onError: (piperErr) => {
-            const notice = `Piper TTS unavailable (${piperErr}); falling back to Browser SpeechSynthesis.`;
+          onError: (sarvamErr) => {
+            if (hasClonedVoice || clonedVoiceRef.current?.voice_id) {
+              setTtsState('idle');
+              bargeInFramesRef.current = 0;
+              setTtsNotice(
+                `Cloned voice playback error (${sarvamErr}). Browser fallback is disabled while your cloned voice is active.`
+              );
+              if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
+                setAssistantState(
+                  isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
+                );
+              }
+              return;
+            }
+            const notice = `Sarvam TTS unavailable (${sarvamErr}); falling back to Browser SpeechSynthesis.`;
             setTtsNotice(notice);
             speakWithBrowserFallback(cleanText, targetLang, notice);
           },
@@ -470,25 +687,45 @@ export function useVoiceAssistant({
         return started;
       }
 
+      if (hasClonedVoice) {
+        setTtsState('idle');
+        setTtsNotice(
+          'Cloned voice requires an active backend connection; browser SpeechSynthesis is disabled.'
+        );
+        setAssistantState(
+          isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
+        );
+        return false;
+      }
+
       return speakWithBrowserFallback(cleanText, targetLang);
     },
-    [backendOnline, speakWithBrowserFallback, stopTtsPlayback]
+    [backendOnline, ensureVoiceStatusLoaded, speakWithBrowserFallback, stopTtsPlayback]
   );
 
   const interruptSpeech = useCallback(
     (reason = 'manual') => {
       const prevId = activeUtteranceIdRef.current;
+      const playbackSnapshot =
+        piperAdapterRef.current?.getPlaybackSnapshot?.(prevId || '') || null;
       markUtteranceCancelled(prevId);
       activeUtteranceIdRef.current = null;
       stopTtsPlayback();
       setProcessingSubphase('');
-      onAiStreamCancel?.(prevId);
+      onAiStreamCancel?.({
+        utterance_id: prevId,
+        played_text: playbackSnapshot?.playedText || '',
+        played_ms: playbackSnapshot?.playedMs || 0,
+        reason,
+      });
 
       if (voiceWsClient.status === 'connected') {
         voiceWsClient.sendJson({
           type: 'interrupt',
           utterance_id: prevId || undefined,
           reason,
+          played_text: playbackSnapshot?.playedText || undefined,
+          played_ms: playbackSnapshot?.playedMs ?? undefined,
         });
       }
 
@@ -497,17 +734,27 @@ export function useVoiceAssistant({
         interruptedTimerRef.current = null;
       }
 
-      setTtsNotice('Speech interrupted — ready for your question.');
-      setAssistantState(VOICE_STATES.INTERRUPTED);
+      if (reason === 'barge_in' && isSessionActiveRef.current) {
+        // Resume listening/capturing immediately (< 20 ms) so interrupting words continue seamlessly
+        setTtsNotice('Listening to you...');
+        assistantStateRef.current = VOICE_STATES.USER_SPEAKING;
+        setAssistantState(VOICE_STATES.USER_SPEAKING);
+      } else {
+        setTtsNotice('Speech interrupted — ready for your question.');
+        assistantStateRef.current = VOICE_STATES.INTERRUPTED;
+        setAssistantState(VOICE_STATES.INTERRUPTED);
 
-      interruptedTimerRef.current = setTimeout(() => {
-        interruptedTimerRef.current = null;
-        if (assistantStateRef.current === VOICE_STATES.INTERRUPTED) {
-          setAssistantState(
-            isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
-          );
-        }
-      }, 180);
+        interruptedTimerRef.current = setTimeout(() => {
+          interruptedTimerRef.current = null;
+          if (assistantStateRef.current === VOICE_STATES.INTERRUPTED) {
+            const nextState = isSessionActiveRef.current
+              ? VOICE_STATES.LISTENING
+              : VOICE_STATES.IDLE;
+            assistantStateRef.current = nextState;
+            setAssistantState(nextState);
+          }
+        }, 180);
+      }
     },
     [markUtteranceCancelled, onAiStreamCancel, stopTtsPlayback]
   );
@@ -547,8 +794,16 @@ export function useVoiceAssistant({
     const unsubStart = voiceWsClient.on('session_started', (payload) => {
       const convId = payload.conversation_id || null;
       setActiveConversationId(convId);
+      activeConversationIdRef.current = convId;
+      setCallPhase('active');
+      setAssistantState((prev) =>
+        prev === VOICE_STATES.CONNECTING ? VOICE_STATES.LISTENING : prev
+      );
       if (convId) {
         voiceWsClient.updateParams({ conversation_id: convId });
+      }
+      if (payload.tts || payload.cloned_voice) {
+        applyVoiceStatusMeta(payload.tts, payload.cloned_voice);
       }
       if (payload.llm?.provider) {
         setLlmMode(payload.llm.provider);
@@ -583,6 +838,11 @@ export function useVoiceAssistant({
 
     const unsubTranscription = voiceWsClient.on('transcription', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
+      const timing = turnTimingRef.current;
+      if (timing && (!payload.utterance_id || timing.utteranceId === payload.utterance_id) && timing.sttFinalAt == null) {
+        timing.sttFinalAt = performance.now();
+        timing.client_stt_ms = Math.round(timing.sttFinalAt - timing.speechEndAt);
+      }
       setErrorMessage('');
       if (payload.language && payload.language !== 'Auto') {
         setDetectedLanguage(payload.language);
@@ -591,10 +851,26 @@ export function useVoiceAssistant({
         setLastTranscript(payload.text);
         onUserTranscript?.(payload.text, payload);
       }
+      latestSttPartialRef.current = '';
     });
 
     const unsubStreamStart = voiceWsClient.on('ai_stream_start', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
+      currentTurnResponseModeRef.current = payload?.response_mode || 'short';
+      currentTurnEstimatedAudioSecRef.current =
+        payload?.response_mode === 'explain'
+          ? 9.0
+          : payload?.response_mode === 'micro'
+          ? 1.8
+          : 2.6;
+      const timing = turnTimingRef.current;
+      if (timing && (!payload.utterance_id || timing.utteranceId === payload.utterance_id) && timing.ragReadyAt == null) {
+        timing.ragReadyAt = performance.now();
+        timing.client_rag_done_ms = Math.round(timing.ragReadyAt - timing.speechEndAt);
+      }
+      if (payload.utterance_id && (payload.is_greeting || !activeUtteranceIdRef.current)) {
+        activeUtteranceIdRef.current = payload.utterance_id;
+      }
       streamingFallbackUsedRef.current = false;
       setProcessingSubphase('generating');
       setAssistantState(VOICE_STATES.PROCESSING);
@@ -614,24 +890,54 @@ export function useVoiceAssistant({
             muted: false,
             onStart: () => {
               speakingStartedAtRef.current = Date.now();
+              const curTiming = turnTimingRef.current;
+              if (curTiming && (!payload.utterance_id || curTiming.utteranceId === payload.utterance_id) && curTiming.firstPlaybackAt == null) {
+                curTiming.firstPlaybackAt = performance.now();
+                curTiming.client_first_playback_ms = Math.round(curTiming.firstPlaybackAt - curTiming.speechEndAt);
+                setLatencyMetrics((prev) => ({
+                  ...(prev || {}),
+                  client_stt_ms: curTiming.client_stt_ms,
+                  client_rag_done_ms: curTiming.client_rag_done_ms,
+                  client_llm_first_token_ms: curTiming.client_llm_first_token_ms,
+                  client_first_tts_byte_ms: curTiming.client_first_tts_byte_ms,
+                  client_first_playback_ms: curTiming.client_first_playback_ms,
+                }));
+                if (voiceWsClient.status === 'connected') {
+                  voiceWsClient.sendJson({
+                    type: 'playback_started',
+                    utterance_id: payload.utterance_id || undefined,
+                    playback_start_ms: curTiming.client_first_playback_ms,
+                    client_stt_ms: curTiming.client_stt_ms,
+                    client_llm_first_token_ms: curTiming.client_llm_first_token_ms,
+                    client_first_tts_byte_ms: curTiming.client_first_tts_byte_ms,
+                  });
+                }
+              }
               setTtsState('speaking');
               setAssistantState(VOICE_STATES.ASSISTANT_SPEAKING);
             },
             onEnd: () => {
               setTtsState('idle');
-              bargeInFramesRef.current = 0;
+              bargeInSpeechStartedAtRef.current = 0;
+              bargeInLastVoiceAtRef.current = 0;
+              if (voiceWsClient.status === 'connected') {
+                voiceWsClient.sendJson({
+                  type: 'playback_ended',
+                  utterance_id: payload.utterance_id || undefined,
+                });
+              }
               if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
-                setAssistantState(
-                  isSessionActiveRef.current
-                    ? VOICE_STATES.LISTENING
-                    : VOICE_STATES.IDLE
-                );
+                const nextState = isSessionActiveRef.current
+                  ? VOICE_STATES.LISTENING
+                  : VOICE_STATES.IDLE;
+                assistantStateRef.current = nextState;
+                setAssistantState(nextState);
               }
             },
             onError: (errMsg) => {
               setTtsState('idle');
               streamingFallbackUsedRef.current = true;
-              setTtsNotice(errMsg || 'Piper stream playback failed; using fallback.');
+              setTtsNotice(errMsg || 'Sarvam stream playback failed; using fallback.');
             },
           });
         }
@@ -641,12 +947,22 @@ export function useVoiceAssistant({
     const unsubStreamDelta = voiceWsClient.on('ai_text_delta', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
       if (payload.delta) {
+        const timing = turnTimingRef.current;
+        if (timing && (!payload.utterance_id || timing.utteranceId === payload.utterance_id) && timing.llmFirstTokenAt == null) {
+          timing.llmFirstTokenAt = performance.now();
+          timing.client_llm_first_token_ms = Math.round(timing.llmFirstTokenAt - timing.speechEndAt);
+        }
         onAiStreamDelta?.(payload.delta, payload);
       }
     });
 
     const unsubTtsChunk = voiceWsClient.on('tts_audio_chunk', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
+      const timing = turnTimingRef.current;
+      if (timing && (!payload.utterance_id || timing.utteranceId === payload.utterance_id) && timing.firstTtsByteAt == null) {
+        timing.firstTtsByteAt = performance.now();
+        timing.client_first_tts_byte_ms = Math.round(timing.firstTtsByteAt - timing.speechEndAt);
+      }
       if (isTtsMutedRef.current) return;
       setTtsState('speaking');
       setAssistantState(VOICE_STATES.ASSISTANT_SPEAKING);
@@ -655,16 +971,82 @@ export function useVoiceAssistant({
         audioBase64: payload.audio_base64,
         mediaType: payload.media_type,
         voiceId: payload.voice_id,
+        textSegment: payload.text_segment || payload.text || '',
       });
+    });
+
+    const unsubSttPartial = voiceWsClient.on('stt_partial', (payload) => {
+      if (!isSessionActiveRef.current || isMutedRef.current) return;
+      const transcriptText = String(payload?.text || '').trim();
+      if (transcriptText) {
+        latestSttPartialRef.current = transcriptText;
+      }
+      const realWords = Number(payload?.real_words || 0);
+      const aiActive =
+        ttsStateRef.current === 'speaking' ||
+        assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING ||
+        (assistantStateRef.current === VOICE_STATES.PROCESSING &&
+          Boolean(activeUtteranceIdRef.current));
+      const allowBargeOnTurn =
+        currentTurnResponseModeRef.current === 'explain' ||
+        currentTurnEstimatedAudioSecRef.current > 3.2;
+      if (aiActive && allowBargeOnTurn && realWords >= 2 && transcriptText) {
+        interruptSpeech('barge_in');
+      }
+    });
+
+    const unsubBackchannel = voiceWsClient.on('backchannel', (payload) => {
+      if (!isSessionActiveRef.current || isTtsMutedRef.current) return;
+      if (ttsStateRef.current === 'speaking' || assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
+        return;
+      }
+      if (payload?.audio_base64) {
+        piperAdapterRef.current?.playSoftBackchannel?.({
+          audioBase64: payload.audio_base64,
+          softVolume: payload.soft_volume ?? 0.25,
+        });
+      }
+    });
+
+    const unsubBargeIn = voiceWsClient.on('barge_in', (payload) => {
+      if (!isSessionActiveRef.current) return;
+      const targetUttId = payload?.utterance_id || activeUtteranceIdRef.current;
+      if (targetUttId && !cancelledUtterancesRef.current.has(targetUttId)) {
+        const snapshot =
+          piperAdapterRef.current?.getPlaybackSnapshot?.(targetUttId) || null;
+        markUtteranceCancelled(targetUttId);
+        activeUtteranceIdRef.current = null;
+        stopTtsPlayback();
+        setProcessingSubphase('');
+        onAiStreamCancel?.({
+          utterance_id: targetUttId,
+          played_text: payload?.played_text || snapshot?.playedText || '',
+          played_ms: snapshot?.playedMs || 0,
+          reason: payload?.reason || 'barge_in',
+        });
+        assistantStateRef.current = VOICE_STATES.USER_SPEAKING;
+        setAssistantState(VOICE_STATES.USER_SPEAKING);
+        setTtsNotice('Listening to you...');
+      }
     });
 
     const unsubTtsFallback = voiceWsClient.on('tts_fallback', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
-      streamingFallbackUsedRef.current = true;
       piperAdapterRef.current?.stop();
       setTtsState('idle');
+      if (clonedVoiceRef.current?.voice_id) {
+        streamingFallbackUsedRef.current = false;
+        setTtsNotice(
+          `Cloned voice streaming temporarily unavailable (${payload.reason || 'retry shortly'}).`
+        );
+        setAssistantState(
+          isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
+        );
+        return;
+      }
+      streamingFallbackUsedRef.current = true;
       setTtsNotice(
-        `Piper TTS fallback (${payload.reason || 'unavailable'}) — switching to Browser SpeechSynthesis.`
+        `Sarvam TTS fallback (${payload.reason || 'unavailable'}) — switching to Browser SpeechSynthesis.`
       );
     });
 
@@ -676,12 +1058,26 @@ export function useVoiceAssistant({
     const unsubAi = voiceWsClient.on('ai_response', (payload) => {
       if (isStaleOrCancelled(payload.utterance_id)) return;
       setProcessingSubphase('');
+      if (typeof payload.reply_audio_seconds === 'number') {
+        currentTurnEstimatedAudioSecRef.current = payload.reply_audio_seconds;
+      }
       if (payload.mode) setLlmMode(payload.mode);
       if (payload.language && payload.language !== 'Auto') {
         setDetectedLanguage(payload.language);
       }
       if (payload.metrics) {
-        setLatencyMetrics(payload.metrics);
+        const timing = turnTimingRef.current;
+        const clientStats =
+          timing && (!payload.utterance_id || timing.utteranceId === payload.utterance_id)
+            ? {
+                client_stt_ms: timing.client_stt_ms ?? null,
+                client_rag_done_ms: timing.client_rag_done_ms ?? null,
+                client_llm_first_token_ms: timing.client_llm_first_token_ms ?? null,
+                client_first_tts_byte_ms: timing.client_first_tts_byte_ms ?? null,
+                client_first_playback_ms: timing.client_first_playback_ms ?? null,
+              }
+            : {};
+        setLatencyMetrics({ ...payload.metrics, ...clientStats });
       }
 
       const cleanText = (payload.text || '').trim();
@@ -696,6 +1092,10 @@ export function useVoiceAssistant({
       }
 
       onAiMessage?.(payload);
+
+      if (payload.cloned_fallback_used) {
+        setTtsNotice('Cloned voice temporarily unavailable; using Bulbul v4 Flash.');
+      }
 
       if (payload.streamed_tts && !streamingFallbackUsedRef.current) {
         if (isTtsMutedRef.current) {
@@ -712,21 +1112,73 @@ export function useVoiceAssistant({
       speakResponse(payload.text, replyLang);
     });
 
+    const formatDetailedVoiceError = (payload = {}) => {
+      const code = String(payload.code || '');
+      const statusSuffix = payload.status_code ? ` (HTTP ${payload.status_code})` : '';
+      const refSuffix = payload.request_id ? ` [Ref: ${payload.request_id}]` : '';
+      let summary = payload.message || '';
+      if (code === 'GEMINI_QUOTA_EXCEEDED') {
+        summary = `Gemini API quota exhausted${statusSuffix}. Check billing & quota limits in Google AI Studio.`;
+      } else if (code === 'GEMINI_RATE_LIMITED') {
+        summary = `Gemini rate limit reached${statusSuffix}. Please pause a few seconds and speak again.`;
+      } else if (code === 'GEMINI_SERVER_ERROR') {
+        summary = `Gemini (${payload.model || 'gemini-2.5-flash'}) temporarily unavailable${statusSuffix}. Auto-retries exhausted; please try again shortly.`;
+      } else if (code === 'GEMINI_TIMEOUT') {
+        summary = `Gemini response timed out${statusSuffix}. Please repeat your question.`;
+      } else if (code === 'GEMINI_INVALID_REQUEST') {
+        summary = `Gemini rejected request format${statusSuffix}. Check backend logs for details.`;
+      } else if (code === 'INVALID_GEMINI_API_KEY' || code === 'GEMINI_PERMISSION_DENIED' || code === 'GEMINI_API_KEY_MISSING') {
+        summary = `Gemini authentication/permission error${statusSuffix}. Verify GEMINI_API_KEY in backend/.env.`;
+      }
+      return summary ? `${summary}${refSuffix}` : '';
+    };
+
     const unsubErr = voiceWsClient.on('error', (payload) => {
       if (payload.utterance_id && cancelledUtterancesRef.current.has(payload.utterance_id)) {
         return;
       }
       setProcessingSubphase('');
-      if (payload.message) {
-        setErrorMessage(payload.message);
+      piperAdapterRef.current?.stop();
+      activeAdapterRef.current?.stop?.();
+      setTtsState('idle');
+      onAiStreamCancel?.(payload);
+      const formattedErr = formatDetailedVoiceError(payload);
+      if (formattedErr) {
+        setErrorMessage(formattedErr);
       }
-      if (
-        payload.recoverable ||
+      const nonRecoverableCodes = new Set([
+        'INVALID_GEMINI_API_KEY',
+        'GEMINI_PERMISSION_DENIED',
+        'GEMINI_API_KEY_MISSING',
+        'GEMINI_QUOTA_EXCEEDED',
+        'GEMINI_INVALID_REQUEST',
+      ]);
+      const isRecoverable =
+        Boolean(payload.recoverable) ||
         payload.code === 'EMPTY_AUDIO' ||
         payload.code === 'EMPTY_QUERY' ||
         payload.code === 'EMPTY_SPEECH' ||
-        payload.code === 'AUDIO_TOO_SHORT'
-      ) {
+        payload.code === 'AUDIO_TOO_SHORT' ||
+        payload.code === 'VOICE_TURN_FAILED' ||
+        (String(payload.code || '').startsWith('GEMINI_') && !nonRecoverableCodes.has(payload.code));
+
+      if (isSessionActiveRef.current && payload.fallback_text) {
+        speakResponse(
+          payload.fallback_text,
+          payload.language || detectedLanguageRef.current
+        );
+        return;
+      }
+
+      if (isRecoverable && !nonRecoverableCodes.has(payload.code)) {
+        if (
+          isSessionActiveRef.current &&
+          (payload.code === 'EMPTY_AUDIO' || payload.code === 'EMPTY_SPEECH') &&
+          payload.message
+        ) {
+          speakResponse(payload.message, detectedLanguageRef.current);
+          return;
+        }
         setAssistantState(
           isSessionActiveRef.current ? VOICE_STATES.LISTENING : VOICE_STATES.IDLE
         );
@@ -736,7 +1188,22 @@ export function useVoiceAssistant({
     });
 
     const unsubEnd = voiceWsClient.on('session_ended', (payload) => {
+      if (endDisconnectTimerRef.current) {
+        clearTimeout(endDisconnectTimerRef.current);
+        endDisconnectTimerRef.current = null;
+      }
+      if (voiceWsClient.status === 'connected') {
+        voiceWsClient.disconnect();
+      }
       setActiveConversationId(null);
+      setEndedCallInfo((prev) => ({
+        durationSeconds: prev?.durationSeconds ?? callDurationRef.current,
+        formattedDuration:
+          prev?.formattedDuration ?? formatDuration(callDurationRef.current),
+        summary: payload?.summary || prev?.summary || '',
+        conversationId: payload?.conversation_id || prev?.conversationId || null,
+        crmInsights: payload?.crm_insights || prev?.crmInsights || null,
+      }));
       onSessionEnded?.(payload);
     });
 
@@ -748,6 +1215,9 @@ export function useVoiceAssistant({
       unsubStreamStart();
       unsubStreamDelta();
       unsubTtsChunk();
+      unsubSttPartial();
+      unsubBackchannel();
+      unsubBargeIn();
       unsubTtsFallback();
       unsubTtsEnd();
       unsubAi();
@@ -757,6 +1227,7 @@ export function useVoiceAssistant({
   }, [
     isStaleOrCancelled,
     onAiMessage,
+    onAiStreamCancel,
     onAiStreamDelta,
     onAiStreamStart,
     onSessionEnded,
@@ -784,7 +1255,7 @@ export function useVoiceAssistant({
     };
   }, [isSessionActive]);
 
-  // Real-time waveform + Voice Activity Detection + instant barge-in (speaking & processing)
+  // Real-time dual-speaker waveforms (Customer mic AnalyserNode + AI output AnalyserNode) + barge-in
   useEffect(() => {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
@@ -793,9 +1264,18 @@ export function useVoiceAssistant({
 
     if (
       assistantState === VOICE_STATES.IDLE ||
+      assistantState === VOICE_STATES.ENDED ||
       assistantState === VOICE_STATES.ERROR
     ) {
       setAudioLevels(IDLE_BARS);
+      setAiAudioLevels(IDLE_BARS);
+      setVoiceActivityDetected(false);
+      return undefined;
+    }
+
+    if (assistantState === VOICE_STATES.CONNECTING) {
+      setAudioLevels(IDLE_BARS);
+      setAiAudioLevels(IDLE_BARS);
       setVoiceActivityDetected(false);
       return undefined;
     }
@@ -806,6 +1286,7 @@ export function useVoiceAssistant({
       isMuted
     ) {
       setAudioLevels(Array(BAR_COUNT).fill(6));
+      setAiAudioLevels(IDLE_BARS);
       setVoiceActivityDetected(false);
       return undefined;
     }
@@ -814,85 +1295,149 @@ export function useVoiceAssistant({
     const dataArray = analyserRef.current
       ? new Uint8Array(analyserRef.current.frequencyBinCount)
       : null;
+    const timeArray = analyserRef.current
+      ? new Uint8Array(analyserRef.current.fftSize || 256)
+      : null;
 
     const tick = () => {
       phase += 0.14;
+      const now = Date.now();
+
+      const isAiOutputActive =
+        assistantState === VOICE_STATES.ASSISTANT_SPEAKING ||
+        ttsStateRef.current === 'speaking' ||
+        piperAdapterRef.current?.getPlaybackState?.() === 'speaking';
 
       if (
         (assistantState === VOICE_STATES.LISTENING ||
           assistantState === VOICE_STATES.USER_SPEAKING) &&
+        !isAiOutputActive &&
         analyserRef.current &&
         dataArray &&
         !isMuted
       ) {
-        analyserRef.current.getByteFrequencyData(dataArray);
+        const micSig = analyzeMicSpeech(analyserRef.current, dataArray, timeArray);
         const step = Math.max(1, Math.floor(dataArray.length / BAR_COUNT));
-        let sum = 0;
         const nextBars = Array.from({ length: BAR_COUNT }, (_, i) => {
           const raw = dataArray[i * step] || 0;
-          sum += raw;
           return Math.max(6, Math.min(40, Math.round((raw / 255) * 38) + 6));
         });
-        const avgRaw = sum / BAR_COUNT;
-        setVoiceActivityDetected(avgRaw > VAD_SPEECH_THRESHOLD);
+        const speechGate = Math.max(
+          VAD_SPEECH_THRESHOLD,
+          ambientNoiseFloorRef.current * 1.7
+        );
+        const detected =
+          micSig.voiceBandAvg > speechGate && micSig.rms >= VAD_MIN_RMS;
+        if (!detected && assistantState === VOICE_STATES.LISTENING) {
+          ambientNoiseFloorRef.current = Math.max(
+            6,
+            Math.min(28, ambientNoiseFloorRef.current * 0.94 + micSig.voiceBandAvg * 0.06)
+          );
+        }
+        setVoiceActivityDetected(detected);
         setAudioLevels(nextBars);
-      } else if (assistantState === VOICE_STATES.ASSISTANT_SPEAKING) {
-        // Barge-in monitoring ONLY while Assistant is actively speaking (never interrupt PROCESSING on ambient mic noise)
-        const echoGuardPassed =
-          Date.now() - speakingStartedAtRef.current > BARGE_IN_ECHO_GUARD_MS;
-
+        setAiAudioLevels(
+          Array.from({ length: BAR_COUNT }, (_, i) =>
+            Math.max(6, Math.round(8 + Math.sin(phase * 0.7 + i * 0.4) * 2))
+          )
+        );
+      } else if (
+        isAiOutputActive ||
+        (assistantState === VOICE_STATES.PROCESSING && Boolean(activeUtteranceIdRef.current))
+      ) {
+        // Duration-gated full-duplex barge-in active across speaking AND pre-playback processing
         if (
           isSessionActiveRef.current &&
           !isMutedRef.current &&
           analyserRef.current &&
-          dataArray &&
-          echoGuardPassed
+          dataArray
         ) {
-          analyserRef.current.getByteFrequencyData(dataArray);
-          const step = Math.max(1, Math.floor(dataArray.length / BAR_COUNT));
-          let sum = 0;
-          for (let i = 0; i < BAR_COUNT; i += 1) {
-            sum += dataArray[i * step] || 0;
-          }
-          const avgRaw = sum / BAR_COUNT;
-          if (avgRaw > BARGE_IN_VAD_THRESHOLD) {
-            bargeInFramesRef.current += 1;
-            if (bargeInFramesRef.current >= BARGE_IN_REQUIRED_FRAMES) {
-              bargeInFramesRef.current = 0;
-              setVoiceActivityDetected(true);
-              interruptSpeech('barge_in');
-              return;
-            }
+          const micSig = analyzeMicSpeech(analyserRef.current, dataArray, timeArray);
+          const speakingElapsed = speakingStartedAtRef.current
+            ? now - speakingStartedAtRef.current
+            : BARGE_IN_ECHO_GUARD_MS + 1;
+
+          if (isAiOutputActive && speakingElapsed <= BARGE_IN_ECHO_GUARD_MS) {
+            aiEchoFloorRef.current = Math.max(
+              10,
+              Math.min(45, aiEchoFloorRef.current * 0.85 + micSig.voiceBandAvg * 0.2)
+            );
           } else {
-            bargeInFramesRef.current = 0;
+            const bargeThreshold = Math.max(
+              BARGE_IN_VAD_THRESHOLD,
+              ambientNoiseFloorRef.current * 1.65
+            );
+            const isStrongVocal =
+              micSig.voiceBandAvg >= bargeThreshold &&
+              micSig.rms >= BARGE_IN_MIN_RMS;
+
+            if (isStrongVocal) {
+              if (!bargeInSpeechStartedAtRef.current) {
+                bargeInSpeechStartedAtRef.current = now;
+              }
+              bargeInLastVoiceAtRef.current = now;
+              const sustainedMs = now - bargeInSpeechStartedAtRef.current;
+              if (sustainedMs >= BARGE_IN_MIN_DURATION_MS) {
+                if (voiceWsClient.status === 'connected') {
+                  voiceWsClient.sendJson({
+                    type: 'vad_speech_active',
+                    utterance_id: activeUtteranceIdRef.current || undefined,
+                    duration_ms: Math.round(sustainedMs),
+                  });
+                }
+                bargeInSpeechStartedAtRef.current = 0;
+                bargeInLastVoiceAtRef.current = 0;
+                setVoiceActivityDetected(true);
+                interruptSpeech('barge_in');
+                return;
+              }
+            } else if (
+              bargeInSpeechStartedAtRef.current &&
+              now - bargeInLastVoiceAtRef.current > BARGE_IN_MAX_DIP_MS
+            ) {
+              bargeInSpeechStartedAtRef.current = 0;
+            }
           }
         }
 
         setVoiceActivityDetected(false);
-        const nextBars = Array.from({ length: BAR_COUNT }, (_, i) => {
-          if (ttsStateRef.current === 'paused') return 8;
-          const wave =
-            Math.abs(Math.sin(phase + i * 0.45)) * 26 +
-            Math.cos(phase * 1.4 - i * 0.3) * 6;
-          return Math.max(8, Math.min(40, Math.round(wave + 10)));
-        });
-        setAudioLevels(nextBars);
-      } else if (assistantState === VOICE_STATES.PROCESSING) {
-        bargeInFramesRef.current = 0;
-        setVoiceActivityDetected(false);
-        const nextBars = Array.from({ length: BAR_COUNT }, (_, i) =>
-          Math.max(6, Math.round(Math.sin(phase * 1.3 + i * 0.5) * 7 + 14))
-        );
-        setAudioLevels(nextBars);
+        setAudioLevels(isMutedRef.current ? Array(BAR_COUNT).fill(6) : IDLE_BARS);
+
+        if (isAiOutputActive) {
+          const realAiBars =
+            ttsStateRef.current === 'paused'
+              ? Array(BAR_COUNT).fill(8)
+              : piperAdapterRef.current?.getOutputLevels?.(BAR_COUNT);
+          if (Array.isArray(realAiBars) && realAiBars.length === BAR_COUNT) {
+            setAiAudioLevels(realAiBars);
+          } else {
+            const fallbackAiBars = Array.from({ length: BAR_COUNT }, (_, i) => {
+              if (ttsStateRef.current === 'paused') return 8;
+              const wave =
+                Math.abs(Math.sin(phase + i * 0.45)) * 24 +
+                Math.cos(phase * 1.4 - i * 0.3) * 6;
+              return Math.max(8, Math.min(38, Math.round(wave + 10)));
+            });
+            setAiAudioLevels(fallbackAiBars);
+          }
+        } else {
+          setAiAudioLevels(
+            Array.from({ length: BAR_COUNT }, (_, i) =>
+              Math.max(6, Math.round(Math.sin(phase * 1.3 + i * 0.5) * 6 + 13))
+            )
+          );
+        }
       } else if (assistantState === VOICE_STATES.INTERRUPTED) {
         setVoiceActivityDetected(false);
-        setAudioLevels(Array(BAR_COUNT).fill(10));
+        setAudioLevels(IDLE_BARS);
+        setAiAudioLevels(Array(BAR_COUNT).fill(8));
       } else {
         setVoiceActivityDetected(false);
-        const nextBars = Array.from({ length: BAR_COUNT }, (_, i) =>
-          Math.max(6, Math.round(10 + Math.sin(phase + i * 0.5) * 4))
+        const gentle = Array.from({ length: BAR_COUNT }, (_, i) =>
+          Math.max(6, Math.round(9 + Math.sin(phase + i * 0.5) * 3))
         );
-        setAudioLevels(nextBars);
+        setAudioLevels(gentle);
+        setAiAudioLevels(IDLE_BARS);
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -912,6 +1457,10 @@ export function useVoiceAssistant({
     if (interruptedTimerRef.current) {
       clearTimeout(interruptedTimerRef.current);
       interruptedTimerRef.current = null;
+    }
+    if (endDisconnectTimerRef.current) {
+      clearTimeout(endDisconnectTimerRef.current);
+      endDisconnectTimerRef.current = null;
     }
     if (mediaRecorderRef.current) {
       try {
@@ -947,7 +1496,7 @@ export function useVoiceAssistant({
   }, [stopMediaResources]);
 
   const sendTextToWebSocket = useCallback(
-    (text) => {
+    async (text) => {
       const clean = (text || '').trim();
       if (!clean) return false;
       const uttId = nextUtteranceId();
@@ -958,11 +1507,62 @@ export function useVoiceAssistant({
       stopTtsPlayback();
       setProcessingSubphase('generating');
       setAssistantState(VOICE_STATES.PROCESSING);
+
+      await ensureVoiceStatusLoaded();
+      if (!backendOnline) return false;
+
+      if (voiceWsClient.status !== 'connected') {
+        const voiceLang =
+          languageRef.current === 'Auto'
+            ? detectedLanguageRef.current
+            : languageRef.current;
+        const activeVoiceId =
+          clonedVoiceRef.current?.voice_id ||
+          piperVoiceSelectionByLangRef.current[voiceLang] ||
+          undefined;
+
+        const connected = await new Promise((resolve) => {
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            unsubStarted();
+            unsubStatusErr();
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const unsubStarted = voiceWsClient.on('session_started', () => finish(true));
+          const unsubStatusErr = voiceWsClient.on('status', (p) => {
+            if (p?.status === 'error') finish(false);
+          });
+          const timer = setTimeout(() => finish(voiceWsClient.status === 'connected'), 3500);
+          voiceWsClient.connect(
+            {
+              language: languageRef.current,
+              tts_provider: 'sarvam',
+              voice_id: activeVoiceId,
+              conversation_id: activeConversationIdRef.current || undefined,
+              stream: '1',
+              text_only: '1',
+            },
+            { autoReconnect: true }
+          );
+        });
+
+        if (!connected || voiceWsClient.status !== 'connected') {
+          return false;
+        }
+      }
+
       const voiceLang =
         languageRef.current === 'Auto'
           ? detectedLanguageRef.current
           : languageRef.current;
-      const preferredVoiceId = piperVoiceSelectionByLangRef.current[voiceLang] || '';
+      const preferredVoiceId =
+        clonedVoiceRef.current?.voice_id ||
+        activeCallVoiceIdRef.current ||
+        piperVoiceSelectionByLangRef.current[voiceLang] ||
+        'tarun_te_narration';
       return voiceWsClient.sendJson({
         type: 'user_message',
         utterance_id: uttId,
@@ -972,7 +1572,7 @@ export function useVoiceAssistant({
         stream: true,
       });
     },
-    [nextUtteranceId, stopTtsPlayback]
+    [backendOnline, ensureVoiceStatusLoaded, nextUtteranceId, stopTtsPlayback]
   );
 
   const changeLanguage = useCallback((nextLang) => {
@@ -987,7 +1587,22 @@ export function useVoiceAssistant({
       detectedLanguageRef.current = nextLang;
     }
     setTtsNotice('');
-    voiceWsClient.updateParams({ language: nextLang });
+
+    const nextVoiceId =
+      clonedVoiceRef.current?.voice_id ||
+      (isSessionActiveRef.current && activeCallVoiceIdRef.current
+        ? activeCallVoiceIdRef.current
+        : nextLang === 'Auto' || nextLang === 'Telugu'
+        ? piperVoiceSelectionByLangRef.current.Telugu || 'tarun_te_narration'
+        : piperVoiceSelectionByLangRef.current[targetLang] ||
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
+          'tarun_te_narration');
+    activeCallVoiceIdRef.current = nextVoiceId;
+
+    voiceWsClient.updateParams({
+      language: nextLang,
+      voice_id: nextVoiceId,
+    });
 
     if (voiceWsClient.status === 'connected') {
       voiceWsClient.sendJson({ type: 'set_language', language: nextLang });
@@ -1062,7 +1677,7 @@ export function useVoiceAssistant({
       languageRef.current === 'Auto'
         ? detectedLanguageRef.current
         : languageRef.current;
-    if (ttsProviderRef.current === 'piper') {
+    if (ttsProviderRef.current === 'sarvam') {
       setPiperVoiceSelectionByLang((prev) => ({
         ...prev,
         [activeLang]: voiceURI,
@@ -1082,7 +1697,7 @@ export function useVoiceAssistant({
 
   const changeTtsProvider = useCallback(
     (nextProvider) => {
-      const normalized = nextProvider === 'piper' ? 'piper' : 'browser';
+      const normalized = nextProvider === 'sarvam' ? 'sarvam' : 'browser';
       stopTtsPlayback();
       if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
         setAssistantState(
@@ -1090,12 +1705,21 @@ export function useVoiceAssistant({
         );
       }
 
-      if (normalized === 'piper' && (!backendOnline || !piperReadyRef.current)) {
+      if (normalized === 'browser' && clonedVoiceRef.current?.voice_id) {
+        setTtsProvider('sarvam');
+        ttsProviderRef.current = 'sarvam';
+        setTtsNotice(
+          'Personal cloned voice is active; keeping Sarvam Voice Cloning for consistent voice output.'
+        );
+        return;
+      }
+
+      if (normalized === 'sarvam' && (!backendOnline || !piperReadyRef.current)) {
         setTtsProvider('browser');
         ttsProviderRef.current = 'browser';
         setTtsNotice(
           backendOnline
-            ? 'Local Piper models are not ready on the backend; keeping Browser SpeechSynthesis.'
+            ? 'Sarvam Bulbul TTS is not configured on the backend; keeping Browser SpeechSynthesis.'
             : 'Backend is offline; keeping Browser SpeechSynthesis.'
         );
         return;
@@ -1112,10 +1736,11 @@ export function useVoiceAssistant({
     [backendOnline, stopTtsPlayback]
   );
 
-  // Use a single capture phase boolean so LISTENING -> USER_SPEAKING keeps MediaRecorder intact
+  // Capture mic frames across LISTENING/USER_SPEAKING; keep PCM pre-roll alive during ASSISTANT_SPEAKING
   const isCapturePhase =
     assistantState === VOICE_STATES.LISTENING ||
-    assistantState === VOICE_STATES.USER_SPEAKING;
+    assistantState === VOICE_STATES.USER_SPEAKING ||
+    assistantState === VOICE_STATES.ASSISTANT_SPEAKING;
 
   // Real-time incremental audio chunk streaming over /ws/voice
   useEffect(() => {
@@ -1132,7 +1757,13 @@ export function useVoiceAssistant({
       return undefined;
     }
 
-    if (typeof MediaRecorder === 'undefined') {
+    const canUsePcmStreaming = Boolean(
+      audioContextRef.current &&
+        analyserRef.current &&
+        typeof audioContextRef.current.createScriptProcessor === 'function'
+    );
+
+    if (!canUsePcmStreaming && typeof MediaRecorder === 'undefined') {
       setErrorMessage(
         'MediaRecorder audio capture is not supported in this browser. You can still type questions below.'
       );
@@ -1141,11 +1772,318 @@ export function useVoiceAssistant({
 
     let cancelled = false;
     let activeRecorder = null;
+    let pcmProcessor = null;
+    let pcmMuteGain = null;
     let vadTimer = null;
     let stoppingForUpload = false;
     const freqData = analyserRef.current
       ? new Uint8Array(analyserRef.current.frequencyBinCount)
       : null;
+    const timeData = analyserRef.current
+      ? new Uint8Array(analyserRef.current.fftSize || 256)
+      : null;
+
+    if (canUsePcmStreaming) {
+      const ctx = audioContextRef.current;
+      const analyser = analyserRef.current;
+      let pcmHadSpeech = false;
+      let pcmOnsetStartedAt = 0;
+      let pcmSpeechStartedAt = 0;
+      let pcmLastSpeechAt = 0;
+      let pcmUttId = '';
+      let pcmUploadedBytes = 0;
+      let backchannelSentForUtt = false;
+      const preRollPcmChunks = [];
+
+      const finalizePcmUtterance = (silenceElapsedMs = SILENCE_HANGOVER_MS) => {
+        const finId = pcmUttId;
+        const sentBytes = pcmUploadedBytes;
+        const lastSpeechWall = pcmLastSpeechAt;
+        pcmHadSpeech = false;
+        pcmOnsetStartedAt = 0;
+        pcmSpeechStartedAt = 0;
+        pcmLastSpeechAt = 0;
+        pcmUttId = '';
+        pcmUploadedBytes = 0;
+        backchannelSentForUtt = false;
+        latestSttPartialRef.current = '';
+        preRollPcmChunks.length = 0;
+
+        if (
+          !isSessionActiveRef.current ||
+          isMutedRef.current ||
+          !finId ||
+          cancelledUtterancesRef.current.has(finId) ||
+          submittedUtterancesRef.current.has(finId)
+        ) {
+          return;
+        }
+        if (sentBytes < MIN_UPLOAD_AUDIO_BYTES) {
+          if (isSessionActiveRef.current && !cancelled) {
+            setAssistantState(VOICE_STATES.LISTENING);
+          }
+          return;
+        }
+        if (voiceWsClient.status !== 'connected') {
+          setErrorMessage('WebSocket disconnected before utterance finished streaming.');
+          return;
+        }
+
+        submittedUtterancesRef.current.add(finId);
+        if (submittedUtterancesRef.current.size > 200) {
+          const oldest = submittedUtterancesRef.current.values().next().value;
+          submittedUtterancesRef.current.delete(oldest);
+        }
+
+        const activeVoiceLang =
+          languageRef.current === 'Auto'
+            ? detectedLanguageRef.current
+            : languageRef.current;
+        const preferredVoiceId =
+          clonedVoiceRef.current?.voice_id ||
+          activeCallVoiceIdRef.current ||
+          piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
+          'tarun_te_narration';
+
+        setErrorMessage('');
+        setProcessingSubphase('transcribing');
+        setAssistantState(VOICE_STATES.PROCESSING);
+
+        const actualSilenceMs = lastSpeechWall
+          ? Math.max(0, Math.min(2000, Date.now() - lastSpeechWall))
+          : Math.round(silenceElapsedMs);
+        turnTimingRef.current = {
+          utteranceId: finId,
+          speechEndAt: performance.now() - actualSilenceMs,
+          sttFinalAt: null,
+          ragReadyAt: null,
+          llmFirstTokenAt: null,
+          firstTtsByteAt: null,
+          firstPlaybackAt: null,
+        };
+
+        voiceWsClient.sendJson({
+          type: 'audio_end',
+          utterance_id: finId,
+          language: languageRef.current,
+          voice_id: preferredVoiceId || undefined,
+          silence_hangover_ms: actualSilenceMs,
+          stream: true,
+        });
+      };
+
+      pcmProcessor = ctx.createScriptProcessor(1024, 1, 1);
+      pcmMuteGain = ctx.createGain();
+      pcmMuteGain.gain.value = 0;
+      analyser.connect(pcmProcessor);
+      pcmProcessor.connect(pcmMuteGain);
+      pcmMuteGain.connect(ctx.destination);
+
+      if (voiceWsClient.status === 'connected') {
+        voiceWsClient.sendJson({
+          type: 'audio_stream_start',
+          mode: 'continuous',
+          mime_type: 'audio/pcm',
+          sample_rate: STREAM_PCM_SAMPLE_RATE,
+          language: languageRef.current,
+        });
+      }
+
+      pcmProcessor.onaudioprocess = (ev) => {
+        if (
+          cancelled ||
+          !isSessionActiveRef.current ||
+          isMutedRef.current ||
+          voiceWsClient.status !== 'connected'
+        ) {
+          return;
+        }
+        const channel = ev.inputBuffer?.getChannelData?.(0);
+        if (!channel || !channel.length) return;
+        const pcmBuf = downsampleFloat32ToInt16Pcm(
+          channel,
+          ctx.sampleRate,
+          STREAM_PCM_SAMPLE_RATE
+        );
+        if (!pcmBuf.byteLength) return;
+
+        // Full-duplex continuous mic streaming: NEVER drop PCM audio while AI speaks/processes
+        const sent = voiceWsClient.sendAudioChunk(pcmBuf);
+        if (sent && pcmHadSpeech) {
+          pcmUploadedBytes += pcmBuf.byteLength;
+        }
+
+        const curState = assistantStateRef.current;
+        if (
+          typeof window !== 'undefined' &&
+          (window.__BARGE_DEBUG_CHUNKS_LOGGED || 0) < 200
+        ) {
+          window.__bargeDebugLog = window.__bargeDebugLog || [];
+          if (
+            curState === VOICE_STATES.ASSISTANT_SPEAKING ||
+            ttsStateRef.current === 'speaking' ||
+            pcmHadSpeech
+          ) {
+            window.__BARGE_DEBUG_CHUNKS_LOGGED = (window.__BARGE_DEBUG_CHUNKS_LOGGED || 0) + 1;
+            window.__bargeDebugLog.push({
+              ts: new Date().toISOString(),
+              event: 'mic_chunk_sent',
+              assistantState: curState,
+              ttsState: ttsStateRef.current,
+              bytes: pcmBuf.byteLength,
+              sentToWs: Boolean(sent),
+            });
+          }
+        }
+      };
+
+      vadTimer = setInterval(() => {
+        if (cancelled || !analyserRef.current || !isSessionActiveRef.current || isMutedRef.current) {
+          return;
+        }
+        const curState = assistantStateRef.current;
+        const aiActive =
+          curState === VOICE_STATES.ASSISTANT_SPEAKING ||
+          ttsStateRef.current === 'speaking' ||
+          (curState === VOICE_STATES.PROCESSING && Boolean(activeUtteranceIdRef.current));
+        const now = Date.now();
+        const micSig = analyzeMicSpeech(analyserRef.current, freqData, timeData);
+        const speechGate = Math.max(
+          VAD_SPEECH_THRESHOLD,
+          ambientNoiseFloorRef.current * 1.7
+        );
+        const isSpeechNow =
+          micSig.voiceBandAvg > speechGate && micSig.rms >= VAD_MIN_RMS;
+
+        if (isSpeechNow) {
+          if (!pcmOnsetStartedAt) {
+            pcmOnsetStartedAt = now;
+          }
+          pcmLastSpeechAt = now;
+          if (!pcmHadSpeech && now - pcmOnsetStartedAt >= VAD_ONSET_MIN_MS) {
+            pcmHadSpeech = true;
+            pcmSpeechStartedAt = pcmOnsetStartedAt;
+          }
+          if (aiActive) {
+            const allowBargeOnTurn =
+              currentTurnResponseModeRef.current === 'explain' ||
+              currentTurnEstimatedAudioSecRef.current > 3.2;
+            const speechDur = now - (pcmSpeechStartedAt || pcmOnsetStartedAt);
+            if (allowBargeOnTurn && speechDur >= BARGE_IN_MIN_DURATION_MS) {
+              if (voiceWsClient.status === 'connected') {
+                voiceWsClient.sendJson({
+                  type: 'vad_speech_active',
+                  utterance_id: activeUtteranceIdRef.current || undefined,
+                  duration_ms: Math.round(speechDur),
+                });
+              }
+              interruptSpeech('barge_in');
+            }
+            return;
+          }
+          if (pcmHadSpeech && !pcmUttId) {
+            pcmUttId = nextUtteranceId();
+            activeUtteranceIdRef.current = pcmUttId;
+            pcmUploadedBytes = Math.max(
+              pcmUploadedBytes,
+              Math.max(1024, Math.round(((now - pcmSpeechStartedAt) / 1000) * STREAM_PCM_SAMPLE_RATE * 2))
+            );
+
+            const activeVoiceLang =
+              languageRef.current === 'Auto'
+                ? detectedLanguageRef.current
+                : languageRef.current;
+            const preferredVoiceId =
+              clonedVoiceRef.current?.voice_id ||
+              (languageRef.current === 'Auto'
+                ? ''
+                : activeCallVoiceIdRef.current ||
+                  piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
+                  DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
+                  'sunny_en_social');
+
+            voiceWsClient.sendJson({
+              type: 'audio_start',
+              utterance_id: pcmUttId,
+              language: languageRef.current,
+              voice_id: preferredVoiceId || undefined,
+              mime_type: 'audio/pcm',
+              sample_rate: STREAM_PCM_SAMPLE_RATE,
+              speech_detected: true,
+              stream: true,
+            });
+            assistantStateRef.current = VOICE_STATES.USER_SPEAKING;
+            setAssistantState(VOICE_STATES.USER_SPEAKING);
+          }
+        } else {
+          pcmOnsetStartedAt = 0;
+        }
+
+        if (pcmHadSpeech && !aiActive && pcmUttId) {
+          const silenceElapsed = now - pcmLastSpeechAt;
+          const utteranceElapsed = now - pcmSpeechStartedAt;
+          if (
+            !backchannelSentForUtt &&
+            utteranceElapsed >= BACKCHANNEL_MIN_SPEECH_MS &&
+            silenceElapsed >= 180 &&
+            silenceElapsed <= 360 &&
+            voiceWsClient.status === 'connected'
+          ) {
+            backchannelSentForUtt = true;
+            voiceWsClient.sendJson({
+              type: 'customer_long_turn_pause',
+              utterance_id: pcmUttId,
+              speech_elapsed_ms: Math.round(utteranceElapsed),
+            });
+          }
+          const partialSnap = (latestSttPartialRef.current || '').trim();
+          const looksIncomplete =
+            partialSnap.length >= 4 &&
+            (_INCOMPLETE_TRAIL_RE.test(partialSnap) ||
+              (utteranceElapsed >= 1500 && !/[.!?।]$/.test(partialSnap)));
+          const adaptiveHangover = looksIncomplete
+            ? INCOMPLETE_SILENCE_HANGOVER_MS
+            : utteranceElapsed >= LONG_SPEECH_MIN_MS
+            ? SILENCE_HANGOVER_MS
+            : SHORT_SPEECH_HANGOVER_MS;
+          if (silenceElapsed >= adaptiveHangover || utteranceElapsed >= MAX_UTTERANCE_MS) {
+            finalizePcmUtterance(silenceElapsed);
+          }
+        } else if (pcmHadSpeech && aiActive && now - pcmLastSpeechAt > BARGE_IN_MAX_DIP_MS) {
+          // Brief ack (< 400ms) while AI spoke — reset onset cleanly without cancelling AI
+          pcmHadSpeech = false;
+          pcmSpeechStartedAt = 0;
+          pcmUploadedBytes = 0;
+        }
+      }, 40);
+
+      return () => {
+        cancelled = true;
+        if (vadTimer) {
+          clearInterval(vadTimer);
+          vadTimer = null;
+        }
+        if (pcmProcessor) {
+          try {
+            pcmProcessor.onaudioprocess = null;
+            analyser.disconnect(pcmProcessor);
+            pcmProcessor.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+          pcmProcessor = null;
+        }
+        if (pcmMuteGain) {
+          try {
+            pcmMuteGain.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+          pcmMuteGain = null;
+        }
+      };
+    }
 
     const startUtteranceCycle = () => {
       if (cancelled || !mediaStreamRef.current || voiceWsClient.status !== 'connected') {
@@ -1178,7 +2116,7 @@ export function useVoiceAssistant({
       let discardThisRecording = false;
       let rollingRestart = false;
       let hadSpeech = false;
-      let speechFrames = 0;
+      let onsetStartedAt = 0;
       const startedAt = Date.now();
       let speechStartedAt = 0;
       let lastSpeechAt = 0;
@@ -1281,11 +2219,25 @@ export function useVoiceAssistant({
             ? detectedLanguageRef.current
             : languageRef.current;
         const preferredVoiceId =
-          piperVoiceSelectionByLangRef.current[activeVoiceLang] || '';
+          clonedVoiceRef.current?.voice_id ||
+          activeCallVoiceIdRef.current ||
+          piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
+          'tarun_te_narration';
 
         setErrorMessage('');
         setProcessingSubphase('transcribing');
         setAssistantState(VOICE_STATES.PROCESSING);
+
+        turnTimingRef.current = {
+          utteranceId: streamUttId,
+          speechEndAt: performance.now(),
+          sttFinalAt: null,
+          ragReadyAt: null,
+          llmFirstTokenAt: null,
+          firstTtsByteAt: null,
+          firstPlaybackAt: null,
+        };
 
         voiceWsClient.sendJson({
           type: 'audio_end',
@@ -1297,7 +2249,7 @@ export function useVoiceAssistant({
       };
 
       try {
-        recorder.start(250);
+        recorder.start(100);
       } catch (err) {
         setErrorMessage(err?.message || 'Unable to start microphone recording.');
         setAssistantState(VOICE_STATES.ERROR);
@@ -1308,26 +2260,37 @@ export function useVoiceAssistant({
         if (cancelled || recorder.state !== 'recording') {
           return;
         }
-
-        const now = Date.now();
-        let avgRaw = 0;
-
-        if (analyserRef.current && freqData && !isMutedRef.current) {
-          analyserRef.current.getByteFrequencyData(freqData);
-          const step = Math.max(1, Math.floor(freqData.length / BAR_COUNT));
-          let sum = 0;
-          for (let i = 0; i < BAR_COUNT; i += 1) {
-            sum += freqData[i * step] || 0;
-          }
-          avgRaw = sum / BAR_COUNT;
+        const curState = assistantStateRef.current;
+        if (
+          curState !== VOICE_STATES.LISTENING &&
+          curState !== VOICE_STATES.USER_SPEAKING
+        ) {
+          onsetStartedAt = 0;
+          return;
         }
 
-        if (avgRaw > VAD_SPEECH_THRESHOLD) {
-          speechFrames += 1;
+        const now = Date.now();
+        let micSig = { voiceBandAvg: 0, rms: 0, speechBandRatio: 1 };
+
+        if (analyserRef.current && freqData && !isMutedRef.current) {
+          micSig = analyzeMicSpeech(analyserRef.current, freqData, timeData);
+        }
+
+        const speechGate = Math.max(
+          VAD_SPEECH_THRESHOLD,
+          ambientNoiseFloorRef.current * 1.7
+        );
+        const isSpeechNow =
+          micSig.voiceBandAvg > speechGate && micSig.rms >= VAD_MIN_RMS;
+
+        if (isSpeechNow) {
+          if (!onsetStartedAt) {
+            onsetStartedAt = now;
+          }
           lastSpeechAt = now;
-          if (!hadSpeech && speechFrames >= VAD_REQUIRED_SPEECH_FRAMES) {
+          if (!hadSpeech && now - onsetStartedAt >= VAD_ONSET_MIN_MS) {
             hadSpeech = true;
-            speechStartedAt = now;
+            speechStartedAt = onsetStartedAt;
             streamUttId = nextUtteranceId();
             activeUtteranceIdRef.current = streamUttId;
             hasStreamedStart = true;
@@ -1337,7 +2300,13 @@ export function useVoiceAssistant({
                 ? detectedLanguageRef.current
                 : languageRef.current;
             const preferredVoiceId =
-              piperVoiceSelectionByLangRef.current[activeVoiceLang] || '';
+              clonedVoiceRef.current?.voice_id ||
+              (languageRef.current === 'Auto'
+                ? ''
+                : activeCallVoiceIdRef.current ||
+                  piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
+                  DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
+                  'sunny_en_social');
 
             voiceWsClient.sendJson({
               type: 'audio_start',
@@ -1359,13 +2328,23 @@ export function useVoiceAssistant({
             }
           }
         } else {
-          speechFrames = 0;
+          onsetStartedAt = 0;
         }
 
         if (hadSpeech) {
           const silenceElapsed = now - lastSpeechAt;
           const utteranceElapsed = now - speechStartedAt;
-          if (silenceElapsed >= SILENCE_HANGOVER_MS || utteranceElapsed >= MAX_UTTERANCE_MS) {
+          const partialSnap = (latestSttPartialRef.current || '').trim();
+          const looksIncomplete =
+            partialSnap.length >= 4 &&
+            (_INCOMPLETE_TRAIL_RE.test(partialSnap) ||
+              (utteranceElapsed >= 1500 && !/[.!?।]$/.test(partialSnap)));
+          const adaptiveHangover = looksIncomplete
+            ? INCOMPLETE_SILENCE_HANGOVER_MS
+            : utteranceElapsed >= LONG_SPEECH_MIN_MS
+            ? SILENCE_HANGOVER_MS
+            : SHORT_SPEECH_HANGOVER_MS;
+          if (silenceElapsed >= adaptiveHangover || utteranceElapsed >= MAX_UTTERANCE_MS) {
             stoppingForUpload = true;
             discardThisRecording = false;
             clearInterval(vadTimer);
@@ -1387,7 +2366,7 @@ export function useVoiceAssistant({
             // Ignore
           }
         }
-      }, 80);
+      }, 50);
     };
 
     startUtteranceCycle();
@@ -1414,11 +2393,16 @@ export function useVoiceAssistant({
   }, [backendOnline, isOnline, isSessionActive, isMuted, isCapturePhase, wsStatus, nextUtteranceId]);
 
   const startConversation = useCallback(
-    async ({ resumeConversationId = null, preferredLanguage = null } = {}) => {
+    async ({ resumeConversationId = null, preferredLanguage = null, callDirection = 'inbound' } = {}) => {
       setErrorMessage('');
+      setEndedCallInfo(null);
+      setCallPhase('connecting');
+      setAssistantState(VOICE_STATES.CONNECTING);
+      piperAdapterRef.current?.unlockAudio?.();
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setIsOnline(false);
+        setCallPhase('pre_call');
         setAssistantState(VOICE_STATES.ERROR);
         setErrorMessage('You are offline. Check your connection to start a live AI session.');
         return;
@@ -1426,6 +2410,7 @@ export function useVoiceAssistant({
 
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setMicPermission('unsupported');
+        setCallPhase('pre_call');
         setAssistantState(VOICE_STATES.ERROR);
         setErrorMessage(
           'Browser microphone capture is not supported in this browser or context (requires HTTPS or localhost).'
@@ -1447,12 +2432,69 @@ export function useVoiceAssistant({
       }
 
       try {
+        if (backendOnline) {
+          if (!statusLoadedRef.current) {
+            ensureVoiceStatusLoaded().catch(() => {});
+          }
+          const effectiveVoiceLang =
+            targetLanguage === 'Auto' ? detectedLanguageRef.current : targetLanguage;
+          const activeVoiceId =
+            clonedVoiceRef.current?.voice_id ||
+            (targetLanguage === 'Auto'
+              ? piperVoiceSelectionByLangRef.current.Telugu || 'tarun_te_narration'
+              : piperVoiceSelectionByLangRef.current[effectiveVoiceLang] ||
+                DEFAULT_MALE_SARVAM_VOICE_BY_LANG[effectiveVoiceLang] ||
+                'tarun_te_narration');
+          activeCallVoiceIdRef.current = activeVoiceId;
+          voiceWsClient.connect(
+            {
+              language: targetLanguage,
+              tts_provider: clonedVoiceRef.current?.voice_id
+                ? 'sarvam'
+                : ttsProviderRef.current,
+              voice_id: activeVoiceId,
+              conversation_id: resumeConversationId || undefined,
+              call_direction: callDirection || 'inbound',
+              stream: '1',
+              greet: resumeConversationId ? '0' : '1',
+            },
+            { autoReconnect: true }
+          );
+        }
+
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
+            channelCount: 1,
           },
+        });
+
+        const [audioTrack] = stream.getAudioTracks();
+        if (audioTrack?.applyConstraints) {
+          await audioTrack
+            .applyConstraints({
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            })
+            .catch(() => {});
+        }
+        const trackSettings = audioTrack?.getSettings?.() || {};
+        setMicNoiseControl({
+          echoCancellation:
+            trackSettings.echoCancellation !== undefined
+              ? Boolean(trackSettings.echoCancellation)
+              : true,
+          noiseSuppression:
+            trackSettings.noiseSuppression !== undefined
+              ? Boolean(trackSettings.noiseSuppression)
+              : true,
+          autoGainControl:
+            trackSettings.autoGainControl !== undefined
+              ? Boolean(trackSettings.autoGainControl)
+              : true,
         });
 
         mediaStreamRef.current = stream;
@@ -1460,39 +2502,30 @@ export function useVoiceAssistant({
         setIsMuted(false);
         setCallDuration(0);
         setIsSessionActive(true);
-        setAssistantState(VOICE_STATES.LISTENING);
+        if (!backendOnline) {
+          setCallPhase('active');
+          setAssistantState(VOICE_STATES.LISTENING);
+        }
 
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
           const source = ctx.createMediaStreamSource(stream);
+          const highpass = ctx.createBiquadFilter();
+          highpass.type = 'highpass';
+          highpass.frequency.value = 95;
+          highpass.Q.value = 0.707;
           const analyser = ctx.createAnalyser();
-          analyser.fftSize = 128;
-          source.connect(analyser);
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.5;
+          source.connect(highpass);
+          highpass.connect(analyser);
           audioContextRef.current = ctx;
           analyserRef.current = analyser;
         }
-
-        if (backendOnline) {
-          const effectiveVoiceLang =
-            targetLanguage === 'Auto' ? detectedLanguageRef.current : targetLanguage;
-          const activeVoiceId =
-            ttsProviderRef.current === 'piper'
-              ? piperVoiceSelectionByLangRef.current[effectiveVoiceLang] || undefined
-              : undefined;
-          voiceWsClient.connect(
-            {
-              language: targetLanguage,
-              tts_provider: ttsProviderRef.current,
-              voice_id: activeVoiceId,
-              conversation_id: resumeConversationId || undefined,
-              stream: '1',
-            },
-            { autoReconnect: true }
-          );
-        }
       } catch (err) {
         setIsSessionActive(false);
+        setCallPhase('pre_call');
         setAssistantState(VOICE_STATES.ERROR);
 
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
@@ -1511,26 +2544,42 @@ export function useVoiceAssistant({
         }
       }
     },
-    [backendOnline]
+    [backendOnline, ensureVoiceStatusLoaded]
   );
 
   const endConversation = useCallback(() => {
+    const finalDuration = callDurationRef.current;
+    const convIdSnapshot = activeConversationIdRef.current;
     markUtteranceCancelled(activeUtteranceIdRef.current);
     activeUtteranceIdRef.current = null;
+    stopMediaResources();
     if (wsStatus === 'connected') {
       voiceWsClient.sendJson({
         type: 'end_session',
-        duration_seconds: callDurationRef.current,
+        duration_seconds: finalDuration,
       });
+      endDisconnectTimerRef.current = setTimeout(() => {
+        endDisconnectTimerRef.current = null;
+        if (voiceWsClient.status === 'connected') {
+          voiceWsClient.disconnect();
+        }
+      }, 450);
+    } else {
+      voiceWsClient.disconnect();
     }
-    voiceWsClient.disconnect();
-    stopMediaResources();
     setIsSessionActive(false);
     setIsMuted(false);
     setProcessingSubphase('');
     setErrorMessage('');
     setTtsNotice('');
-    setAssistantState(VOICE_STATES.IDLE);
+    setCallPhase('ended');
+    setAssistantState(VOICE_STATES.ENDED);
+    setEndedCallInfo({
+      durationSeconds: finalDuration,
+      formattedDuration: formatDuration(finalDuration),
+      summary: '',
+      conversationId: convIdSnapshot,
+    });
     setCallDuration(0);
     setActiveConversationId(null);
     setLastTranscript('');
@@ -1561,15 +2610,47 @@ export function useVoiceAssistant({
     setAssistantState(nextState);
   }, []);
 
+  const silenceProbeSentRef = useRef(false);
+
+  // If caller is silent for several seconds while listening, ask once: "హలో? వినపడుతుందా అండి?"
+  useEffect(() => {
+    if (
+      !isSessionActive ||
+      isMuted ||
+      voiceActivityDetected ||
+      assistantState !== VOICE_STATES.LISTENING ||
+      ttsState !== 'idle' ||
+      wsStatus !== 'connected'
+    ) {
+      if (assistantState === VOICE_STATES.USER_SPEAKING || voiceActivityDetected) {
+        silenceProbeSentRef.current = false;
+      }
+      return undefined;
+    }
+    if (silenceProbeSentRef.current) return undefined;
+
+    const timerId = window.setTimeout(() => {
+      if (
+        silenceProbeSentRef.current ||
+        !isSessionActiveRef.current ||
+        assistantStateRef.current !== VOICE_STATES.LISTENING
+      ) {
+        return;
+      }
+      silenceProbeSentRef.current = true;
+      voiceWsClient.sendJson({ type: 'silence_probe' });
+    }, 9500);
+
+    return () => window.clearTimeout(timerId);
+  }, [assistantState, isMuted, isSessionActive, ttsState, voiceActivityDetected, wsStatus]);
+
   const connectionLabel = !isOnline
     ? 'Offline — Network Disconnected'
     : wsStatus === 'connected'
     ? `WebSocket Live · ${
-        llmMode === 'ollama'
-          ? 'Ollama qwen2.5:3b + RAG'
-          : llmMode === 'gemini'
-          ? 'Gemini + RAG'
-          : 'RAG + PostgreSQL'
+        llmMode === 'gemini'
+          ? 'Gemini 2.5 Flash + Qdrant RAG'
+          : 'Qdrant + PostgreSQL'
       }`
     : wsStatus === 'reconnecting'
     ? 'WebSocket Reconnecting...'
@@ -1581,9 +2662,9 @@ export function useVoiceAssistant({
 
   const voiceTargetLanguage =
     language === 'Auto' ? detectedLanguage : language;
-  const activeVoices = ttsProvider === 'piper' ? piperVoices : browserVoices;
+  const activeVoices = ttsProvider === 'sarvam' ? sarvamVoices : browserVoices;
   const activeVoicePref =
-    ttsProvider === 'piper'
+    ttsProvider === 'sarvam'
       ? piperVoiceSelectionByLang[voiceTargetLanguage] || ''
       : browserVoiceSelectionByLang[voiceTargetLanguage] || '';
   const voiceSelectionInfo = selectVoiceForLanguage(
@@ -1593,12 +2674,14 @@ export function useVoiceAssistant({
   );
   const voiceAvailability = countVoicesByLanguage(activeVoices);
   const ttsSupported =
-    ttsProvider === 'piper'
-      ? Boolean(piperAdapterRef.current?.isSupported() && backendOnline && piperReady)
+    ttsProvider === 'sarvam'
+      ? Boolean(piperAdapterRef.current?.isSupported() && backendOnline && sarvamReady)
       : Boolean(browserAdapterRef.current?.isSupported());
 
   return {
     assistantState,
+    callPhase,
+    endedCallInfo,
     processingSubphase,
     isSessionActive,
     isMuted,
@@ -1619,19 +2702,29 @@ export function useVoiceAssistant({
     activeConversationId,
     llmMode,
     audioLevels,
+    aiAudioLevels,
     ttsProvider,
-    piperReady,
+    sarvamReady,
+    piperReady: sarvamReady,
+    clonedVoice,
+    micNoiseControl,
     ttsState,
     isTtsMuted,
     ttsSupported,
     ttsNotice,
     availableVoices: activeVoices,
     selectedVoiceURI: voiceSelectionInfo.voiceURI,
+    activeSpeakerId: activeCallVoiceIdRef.current,
     hasNativeVoiceForLanguage: voiceSelectionInfo.hasNativeLanguageVoice,
     voiceAvailability,
     lastSpokenReply,
     startConversation,
     endConversation,
+    dismissEndedCall: () => {
+      setEndedCallInfo(null);
+      setCallPhase('pre_call');
+      setAssistantState(VOICE_STATES.IDLE);
+    },
     toggleMute,
     interruptSpeech,
     changeLanguage,

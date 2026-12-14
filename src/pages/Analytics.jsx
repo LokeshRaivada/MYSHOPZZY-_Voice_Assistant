@@ -16,6 +16,10 @@ const EMPTY_ANALYTICS = {
   callVolume: [],
   durationTrend: [],
   categories: [],
+  leadBreakdown: { Hot: 0, Warm: 0, Cold: 0 },
+  planInterest: [],
+  callbacksPending: 0,
+  demosScheduled: 0,
 };
 
 function normalizeApiAnalytics(apiData, timeframe) {
@@ -48,6 +52,10 @@ function normalizeApiAnalytics(apiData, timeframe) {
     callVolume,
     durationTrend,
     categories: apiData.categories || [],
+    leadBreakdown: apiData.lead_status_breakdown || { Hot: 0, Warm: 0, Cold: 0 },
+    planInterest: apiData.plan_interest_breakdown || [],
+    callbacksPending: apiData.callbacks_pending ?? 0,
+    demosScheduled: apiData.demos_scheduled ?? 0,
   };
 }
 
@@ -349,17 +357,36 @@ export function Analytics({
             <div className="card-title-group">
               <h2 className="card-title">
                 <Layers size={18} color="var(--success)" />
-                Customer Enquiry Categories
+                MyShopzzy Sales Pipeline & Plan Interest
               </h2>
-              <p className="card-subtitle">Topic breakdown across customer enquiries</p>
+              <p className="card-subtitle">
+                Hot: {dataset.leadBreakdown?.Hot ?? 0} · Warm: {dataset.leadBreakdown?.Warm ?? 0} · Cold: {dataset.leadBreakdown?.Cold ?? 0} · Pending Callbacks: {dataset.callbacksPending ?? 0} · Demos: {dataset.demosScheduled ?? 0}
+              </p>
             </div>
           </div>
           <div className="card-body">
+            {dataset.planInterest && dataset.planInterest.length > 0 && (
+              <div className="category-progress-list" style={{ marginBottom: 16 }}>
+                {dataset.planInterest.map((plan) => (
+                  <div key={plan.name} className="category-row">
+                    <div className="category-row-top">
+                      <span>Plan Interest: {plan.name}</span>
+                      <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
+                        {plan.count} leads · {plan.percentage}%
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${plan.percentage}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {dataset.categories.length === 0 ? (
               <div className="empty-state">
                 <Layers size={26} color="var(--primary)" />
-                <strong>No categories recorded yet</strong>
-                <span>Customer enquiries will be categorized automatically here.</span>
+                <strong>No enquiry categories recorded yet</strong>
+                <span>Sales call topics and business categories appear automatically here.</span>
               </div>
             ) : (
               <div className="category-progress-list">

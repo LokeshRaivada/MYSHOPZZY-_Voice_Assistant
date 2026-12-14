@@ -234,6 +234,6 @@ def ensure_default_admin_exists(db: Session) -> Optional[User]:
         return None
     return AuthService(db).create_admin_user(
         email=admin_email,
-        full_name=settings.DEFAULT_ADMIN_NAME or "HEITS Admin",
+        full_name=settings.DEFAULT_ADMIN_NAME or "MyShopzzy Admin",
         password=admin_password,
     )

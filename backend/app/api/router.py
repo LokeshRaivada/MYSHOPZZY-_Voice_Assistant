@@ -13,6 +13,7 @@ from app.api.routes import (
     health,
     knowledge,
     settings,
+    voice_cloning,
     voice_ws,
 )
 
@@ -26,6 +27,7 @@ api_router.include_router(conversations.router)
 api_router.include_router(customers.router)
 api_router.include_router(knowledge.router)
 api_router.include_router(settings.router)
+api_router.include_router(voice_cloning.router)
 api_router.include_router(voice_ws.router)
 api_router.include_router(call_webhook.router)
 api_router.include_router(call_routes.router)

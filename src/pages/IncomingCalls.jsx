@@ -295,7 +295,7 @@ export function IncomingCalls({
                       >
                         <div className="chat-meta">
                           <span className="chat-speaker">
-                            {t.speaker === 'customer' ? 'Caller' : 'HEITS AI'}
+                            {t.speaker === 'customer' ? 'Caller' : 'MyShopzzy AI'}
                           </span>
                           <span>{t.language}</span>
                         </div>
@@ -502,7 +502,7 @@ export function IncomingCalls({
                     >
                       <div className="chat-meta">
                         <span className="chat-speaker">
-                          {t.speaker === 'customer' ? 'Caller' : 'HEITS AI'}
+                          {t.speaker === 'customer' ? 'Caller' : 'MyShopzzy AI'}
                         </span>
                         <span>{t.language}</span>
                       </div>

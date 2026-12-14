@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   countVoicesByLanguage,
   selectVoiceForLanguage,
+  splitTextForChunkedPlayback,
   createBrowserSpeechSynthesisAdapter,
   createPiperTtsAdapter,
   createTtsService,
@@ -236,7 +237,7 @@ test('Piper adapter plays WAV blobs, supports pause/resume/stop/volume/voice sel
     },
   });
 
-  assert.equal(piper.providerName, 'piper');
+  assert.equal(piper.providerName, 'sarvam');
   assert.equal(piper.isSupported(), true);
 
   let started = false;
@@ -374,6 +375,60 @@ test('Piper adapter supports streamed sentence WAV queue, utterance filtering, a
   assert.equal(interruptedEnded, 0);
   // Both active and queued blob URLs revoked on barge-in
   assert.equal(revokedUrls.length, 4);
+
+  delete globalThis.Audio;
+});
+
+test('Sarvam adapter splits multi-sentence replies for chunked playback and preserves active cloned voice_id', async () => {
+  const longText =
+    'HEITS provides custom AI automation and enterprise software services. ' +
+    'Our engineering team supports FastAPI, PostgreSQL, and multilingual voice workflows. ' +
+    'Would you like to schedule a consultation?';
+  const segments = splitTextForChunkedPlayback(longText);
+  assert.equal(segments.length, 3);
+
+  const { audioInstances } = installMockHtmlAudio();
+  const synthCalls = [];
+  const clonedVoiceId = 'svc-cloned-test-voice-001';
+
+  const sarvam = createTtsService('sarvam', {
+    getVoicesFn: () => [
+      {
+        voiceURI: clonedVoiceId,
+        voice_id: clonedVoiceId,
+        name: 'My Personal Voice (Cloned Voice)',
+        language: '',
+        lang: 'en-IN · te-IN · hi-IN',
+      },
+    ],
+    apiSynthesizeFn: async (text, language, voiceId) => {
+      synthCalls.push({ text, language, voiceId });
+      return {
+        data: new Uint8Array([73, 68, 51, 3]),
+        headers: { 'content-type': 'audio/mpeg' },
+      };
+    },
+  });
+
+  let streamEnded = false;
+  const ok = await sarvam.speak(longText, {
+    language: 'English',
+    voiceURI: clonedVoiceId,
+    onEnd: () => {
+      streamEnded = true;
+    },
+  });
+
+  assert.equal(ok, true);
+  assert.equal(synthCalls.length, 3);
+  assert.ok(synthCalls.every((c) => c.voiceId === clonedVoiceId));
+  assert.equal(audioInstances.length, 1);
+
+  audioInstances[0].onended();
+  audioInstances[1].onended();
+  audioInstances[2].onended();
+  assert.equal(streamEnded, true);
+  assert.equal(sarvam.getPlaybackState(), 'idle');
 
   delete globalThis.Audio;
 });

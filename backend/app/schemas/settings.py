@@ -8,14 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings as app_config
 
-SUPPORTED_STT_PROVIDERS = {"faster-whisper"}
-SUPPORTED_TTS_PROVIDERS = {"piper", "browser"}
+SUPPORTED_STT_PROVIDERS = {"sarvam-saaras-v4", "browser"}
+SUPPORTED_TTS_PROVIDERS = {"sarvam-bulbul-v4-flash", "browser"}
 SUPPORTED_LANGUAGES = {"English", "Telugu", "Hindi"}
 UNSUPPORTED_CLOUD_MODELS = {
     "gpt-4o-mini",
     "gpt-4o",
     "claude-3.5-sonnet",
     "llama-3.1-70b-local",
+    "qwen2.5:3b",
 }
 
 
@@ -28,6 +29,7 @@ class SettingsUpdate(BaseModel):
     stt_provider: Optional[str] = Field(default=None, max_length=80)
     tts_provider: Optional[str] = Field(default=None, max_length=80)
     voice_profile: Optional[str] = Field(default=None, max_length=80)
+    speech_pace: Optional[float] = Field(default=None, ge=0.7, le=1.6)
     language: Optional[str] = Field(default=None, max_length=40)
     memory_enabled: Optional[bool] = None
     memory_window_turns: Optional[int] = Field(default=None, ge=1, le=50)
@@ -44,13 +46,9 @@ class SettingsUpdate(BaseModel):
         if value is None:
             return None
         cleaned = value.strip()
-        if cleaned.lower() in UNSUPPORTED_CLOUD_MODELS:
+        if cleaned.lower() in UNSUPPORTED_CLOUD_MODELS or not cleaned.lower().startswith("gemini"):
             raise ValueError(
-                f"LLM model '{cleaned}' is not supported. Active local LLM model is '{app_config.OLLAMA_MODEL}'."
-            )
-        if cleaned.lower().startswith("gemini") and app_config.LLM_PROVIDER.lower() != "gemini":
-            raise ValueError(
-                f"Cloud Gemini models are disabled while LLM_PROVIDER is '{app_config.LLM_PROVIDER}'."
+                f"LLM model '{cleaned}' is not supported. Active Gemini LLM model is '{app_config.GEMINI_MODEL}'."
             )
         return cleaned
 
@@ -60,11 +58,11 @@ class SettingsUpdate(BaseModel):
         if value is None:
             return None
         cleaned = value.strip().lower()
-        if cleaned == "faster-whisper-local":
-            cleaned = "faster-whisper"
+        if cleaned in {"sarvam", "sarvam-stt", "saaras:v4"}:
+            cleaned = "sarvam-saaras-v4"
         if cleaned not in SUPPORTED_STT_PROVIDERS:
             raise ValueError(
-                f"Unsupported STT provider '{value}'. Supported local STT: faster-whisper."
+                f"Unsupported STT provider '{value}'. Supported STT: sarvam-saaras-v4, browser."
             )
         return cleaned
 
@@ -74,9 +72,11 @@ class SettingsUpdate(BaseModel):
         if value is None:
             return None
         cleaned = value.strip().lower()
+        if cleaned in {"sarvam", "sarvam-tts", "bulbul:v4-flash"}:
+            cleaned = "sarvam-bulbul-v4-flash"
         if cleaned not in SUPPORTED_TTS_PROVIDERS:
             raise ValueError(
-                f"Unsupported TTS provider '{value}'. Supported local TTS: piper, browser."
+                f"Unsupported TTS provider '{value}'. Supported TTS: sarvam-bulbul-v4-flash, browser."
             )
         return cleaned
 
@@ -106,6 +106,7 @@ class SettingsOut(BaseModel):
     stt_provider: str
     tts_provider: str
     voice_profile: str
+    speech_pace: float = 1.2
     language: str
     memory_enabled: bool
     memory_window_turns: int

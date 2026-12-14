@@ -26,7 +26,8 @@ export function VoiceControls({
   voiceTargetLanguage = 'English',
   volume,
   ttsProvider = 'browser',
-  piperReady = false,
+  sarvamReady = false,
+  clonedVoice = null,
   ttsState = 'idle',
   isTtsMuted = false,
   ttsSupported = true,
@@ -56,7 +57,7 @@ export function VoiceControls({
   const langPrefix =
     effectiveLang === 'Telugu' ? 'te' : effectiveLang === 'Hindi' ? 'hi' : 'en';
   const sortedVoices = [...availableVoices]
-    .filter((v) => ttsProvider !== 'piper' || !v.language || v.language === effectiveLang)
+    .filter((v) => ttsProvider !== 'sarvam' || !v.language || v.language === effectiveLang)
     .sort((a, b) => {
       const aMatch = (a.lang || '').toLowerCase().startsWith(langPrefix);
       const bMatch = (b.lang || '').toLowerCase().startsWith(langPrefix);
@@ -240,10 +241,16 @@ export function VoiceControls({
                   onChange={(e) => onChangeTtsProvider?.(e.target.value)}
                   aria-label="Text-to-speech provider"
                 >
-                  <option value="piper" disabled={!piperReady}>
-                    Piper (Neural Voice){piperReady ? '' : ' — Unavailable'}
+                  <option value="sarvam" disabled={!sarvamReady}>
+                    {clonedVoice?.voice_id
+                      ? `Sarvam Voice Cloning (${clonedVoice.voice_name})`
+                      : `Sarvam Bulbul v4 Flash${sarvamReady ? '' : ' — Unavailable'}`}
                   </option>
-                  <option value="browser">Browser Voice</option>
+                  <option value="browser" disabled={Boolean(clonedVoice?.voice_id)}>
+                    {clonedVoice?.voice_id
+                      ? 'Browser Voice (Disabled while clone active)'
+                      : 'Browser Voice'}
+                  </option>
                 </select>
               </label>
 
@@ -259,8 +266,8 @@ export function VoiceControls({
                 >
                   {sortedVoices.length === 0 ? (
                     <option value="">
-                      {ttsProvider === 'piper'
-                        ? `No Piper voice for ${effectiveLang}`
+                      {ttsProvider === 'sarvam'
+                        ? `No Sarvam voice for ${effectiveLang}`
                         : 'No browser voices'}
                     </option>
                   ) : (

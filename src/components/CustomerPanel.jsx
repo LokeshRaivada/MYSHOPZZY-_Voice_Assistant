@@ -154,16 +154,69 @@ export function CustomerPanel({ customer }) {
 
           <div className="customer-detail-item" style={{ padding: '8px 10px' }}>
             <span className="detail-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Tag size={11} /> Channel
+              <Tag size={11} /> Lead Status & Plan
+            </span>
+            <span className="detail-value" style={{ fontSize: '0.82rem', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span
+                className={`badge ${
+                  customer.leadStatus === 'Hot'
+                    ? 'badge-rose'
+                    : customer.leadStatus === 'Cold'
+                    ? 'badge-blue'
+                    : 'badge-amber'
+                }`}
+              >
+                {customer.leadStatus || 'Warm'} Lead
+              </span>
+              {(customer.recommendedPlan || customer.interestedPlan) && (
+                <span className="badge badge-emerald">
+                  Plan: {customer.interestedPlan || customer.recommendedPlan}
+                </span>
+              )}
+              {customer.callbackRequested && (
+                <span className="badge badge-amber">
+                  Callback{customer.callbackPreferredTime ? ` · ${customer.callbackPreferredTime}` : ''}
+                </span>
+              )}
+            </span>
+          </div>
+
+          {(customer.businessType || customer.businessName || customer.sellingChannels) && (
+            <div className="customer-detail-item" style={{ padding: '8px 10px' }}>
+              <span className="detail-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Tag size={11} /> Business Profile
+              </span>
+              <span className="detail-value" style={{ fontSize: '0.82rem' }}>
+                {[customer.businessName, customer.businessType, customer.sellingChannels]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+          )}
+
+          {customer.businessRequirements && (
+            <div className="customer-detail-item" style={{ padding: '8px 10px' }}>
+              <span className="detail-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <FileText size={11} /> Business Requirements
+              </span>
+              <span className="detail-value" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                {customer.businessRequirements}
+              </span>
+            </div>
+          )}
+
+          <div className="customer-detail-item" style={{ padding: '8px 10px' }}>
+            <span className="detail-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <Tag size={11} /> Outcome / Follow-Up
             </span>
             <span className="detail-value" style={{ fontSize: '0.82rem' }}>
-              {customer.enquiryCategory}
+              {customer.callOutcome || customer.enquiryCategory} ({customer.followUpStatus || 'Pending'})
             </span>
           </div>
 
           <div className="customer-detail-item" style={{ padding: '8px 10px' }}>
             <span className="detail-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <FileText size={11} /> Session Context
+              <FileText size={11} /> Sales Call Summary
             </span>
             <span
               className="detail-value"

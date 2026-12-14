@@ -25,7 +25,7 @@ const ADMIN_ONLY_PAGES = new Set([
 ]);
 
 export function App() {
-  const [activePage, setActivePage] = useState('dashboard');
+  const [activePage, setActivePage] = useState('voice-assistant');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -119,7 +119,7 @@ export function App() {
 
   const handleAuthSuccess = useCallback((user) => {
     setAuthUser(user);
-    setActivePage(user.role === 'ADMIN' ? 'dashboard' : 'voice-assistant');
+    setActivePage('voice-assistant');
     setToastMessage(`Signed in as ${user.full_name} (${user.role})`);
   }, []);
 
@@ -132,7 +132,7 @@ export function App() {
     localStorage.removeItem('heits_auth_token');
     localStorage.removeItem('heits_auth_user');
     setAuthUser(null);
-    setActivePage('dashboard');
+    setActivePage('voice-assistant');
     setToastMessage('Signed out successfully.');
   }, []);
 

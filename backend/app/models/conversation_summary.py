@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import ForeignKey, String, Text, Uuid
+from sqlalchemy import Boolean, ForeignKey, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -33,6 +33,14 @@ class ConversationSummary(TimestampMixin, Base):
     resolution_status: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     sentiment: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     enquiry_category: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    lead_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    business_type: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    recommended_plan: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    call_outcome: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    callback_requested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    callback_preferred_time: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
 
     conversation: Mapped[Conversation] = relationship(
         "Conversation", back_populates="summary"

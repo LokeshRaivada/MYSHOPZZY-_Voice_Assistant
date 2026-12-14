@@ -141,7 +141,7 @@ export function ConversationPanel({
             {streamingMessage?.text && (
               <div className="chat-bubble-row ai">
                 <div className="chat-meta">
-                  <span className="chat-speaker">HEITS AI</span>
+                  <span className="chat-speaker">MyShopzzy AI</span>
                   <span>Streaming live...</span>
                 </div>
                 <div className="chat-bubble">{streamingMessage.text}</div>

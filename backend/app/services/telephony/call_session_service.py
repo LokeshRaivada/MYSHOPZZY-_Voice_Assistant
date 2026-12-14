@@ -73,7 +73,7 @@ class CallSessionService:
                     exotel_call_sid=call_sid,
                     stream_sid=stream_sid,
                     caller_number=caller_number or "Unknown",
-                    destination_number=destination_number or "HEITS-EXOPHONE",
+                    destination_number=destination_number or "MYSHOPZZY-EXOPHONE",
                     direction="incoming",
                     status="in_progress",
                     selected_language=default_language,
@@ -94,7 +94,7 @@ class CallSessionService:
         }
         if caller_number and existing.caller_number == "Unknown":
             updates["caller_number"] = caller_number
-        if destination_number and existing.destination_number == "HEITS-EXOPHONE":
+        if destination_number and existing.destination_number in {"HEITS-EXOPHONE", "MYSHOPZZY-EXOPHONE"}:
             updates["destination_number"] = destination_number
         return self.repo.update(existing, updates)
 
@@ -215,6 +215,10 @@ class CallSessionService:
         resolution_status: str,
         follow_up_required: bool,
         escalation_status: str,
+        lead_status: Optional[str] = None,
+        business_type: Optional[str] = None,
+        recommended_plan: Optional[str] = None,
+        call_outcome: Optional[str] = None,
     ) -> CallSummary:
         return self.repo.upsert_summary(
             call_session_id,
@@ -224,6 +228,10 @@ class CallSessionService:
                 "resolution_status": resolution_status,
                 "follow_up_required": follow_up_required,
                 "escalation_status": escalation_status,
+                "lead_status": lead_status,
+                "business_type": business_type,
+                "recommended_plan": recommended_plan,
+                "call_outcome": call_outcome,
             },
         )
 

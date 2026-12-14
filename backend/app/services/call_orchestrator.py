@@ -1,49 +1,44 @@
-"""Telephone AI customer support orchestrator reusing Gemini, RAG, and Neural TTS."""
+"""Telephone AI customer support orchestrator reusing Gemini 2.5 Flash, Qdrant RAG, and Sarvam Bulbul TTS."""
 
-from typing import Any, Dict, List, Optional
+import asyncio
+import re
+from typing import Any, AsyncIterator, Dict, List, Optional
+import uuid
 
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.services.knowledge_service import KnowledgeService
-from app.services.settings_service import SettingsService
+from app.services.sarvam_tts_service import (
+    SarvamTtsError,
+    extract_ready_tts_segment,
+    prepare_for_speech,
+    resolve_telephony_speaker,
+    stream_sarvam_tts_websocket,
+    synthesize_preferred_speech,
+    synthesize_sarvam_tts,
+)
 from app.services.telephony.call_audio_service import (
     chunk_pcm_for_exotel,
     encode_pcm_base64,
     mp3_to_exotel_pcm,
 )
-from app.services.tts_service import synthesize_speech_mp3
 from app.services.voice_orchestrator import (
+    GREETING_TEXTS,
     SUPPORTED_LANGUAGES,
     VoiceOrchestratorError,
-    _call_gemini,
+    build_initial_greeting,
+    detect_language_switch,
+    generate_assistant_response,
     generate_conversation_summary,
+    stream_assistant_response,
     validate_language,
 )
 
-GREETING_TEXTS: Dict[str, str] = {
-    "English": (
-        "Hello, thank you for calling HEITS support. I am the HEITS AI customer support "
-        "assistant. How may I help you today?"
-    ),
-    "Telugu": (
-        "నమస్కారం, HEITS సపోర్ట్‌కు కాల్ చేసినందుకు ధన్యవాదాలు. నేను HEITS AI కస్టమర్ సపోర్ట్ అసిస్టెంట్‌ను. "
-        "నేను మీకు ఎలా సహాయపడగలను?"
-    ),
-    "Hindi": (
-        "नमस्ते, HEITS सपोर्ट में कॉल करने के लिए धन्यवाद। मैं HEITS AI कस्टमर सपोर्ट असिस्टेंट हूँ। "
-        "मैं आपकी क्या सहायता कर सकता हूँ?"
-    ),
-}
 
-LANGUAGE_SWITCH_HINTS = {
-    "telugu": "Telugu",
-    "తెలుగు": "Telugu",
-    "hindi": "Hindi",
-    "हिन्दी": "Hindi",
-    "हिंदी": "Hindi",
-    "english": "English",
-}
+def normalize_text_for_telephone_speech(text: str, *, language: str = "English") -> str:
+    """Delegate telephone speech normalization cleanly to shared prepare_for_speech helper."""
+    return prepare_for_speech(text, language=language)
+
 
 ESCALATION_KEYWORDS = (
     "human",
@@ -52,17 +47,16 @@ ESCALATION_KEYWORDS = (
     "person",
     "transfer",
     "manager",
+    "sales team",
     "support team",
+    "call back",
+    "callback",
+    "call me back",
+    "book a demo",
+    "schedule a demo",
+    "live demo",
+    "custom pricing",
 )
-
-
-def detect_language_switch(text: str) -> Optional[str]:
-    lower = text.lower()
-    if any(w in lower for w in ("speak in", "switch to", "talk in", "change language", "మాట్లాడు", "बात")):
-        for hint, lang in LANGUAGE_SWITCH_HINTS.items():
-            if hint in lower:
-                return lang
-    return None
 
 
 def detect_escalation_request(text: str) -> bool:
@@ -75,12 +69,134 @@ async def synthesize_exotel_chunks(
     *,
     language: str = "English",
     target_sample_rate: int = 8000,
+    db: Optional[Session] = None,
+    cloned_voice_id: Optional[str] = None,
+    voice_id: Optional[str] = None,
 ) -> List[str]:
-    """Synthesize neural TTS and return Base64 PCM chunks compliant with Exotel streaming."""
-    mp3_bytes = await synthesize_speech_mp3(text, language=language)
-    pcm_bytes = mp3_to_exotel_pcm(mp3_bytes, target_sample_rate=target_sample_rate)
+    """Synthesize conversational Bulbul V4 Flash speech (or explicit cloned voice) into Base64 PCM chunks for Exotel."""
+    spoken_text = normalize_text_for_telephone_speech(text, language=language)
+    if not spoken_text:
+        return []
+    speaker = resolve_telephony_speaker(language, voice_id=voice_id)
+    try:
+        if cloned_voice_id:
+            res = await synthesize_preferred_speech(
+                spoken_text,
+                db=db,
+                cloned_voice_id=cloned_voice_id,
+                language=language,
+                voice_id=speaker,
+                output_audio_codec="mp3",
+                sample_rate=24000,
+            )
+            pcm_bytes = mp3_to_exotel_pcm(res.audio_bytes, target_sample_rate=target_sample_rate)
+        elif settings.TELEPHONY_USE_CLONED_VOICE and db is not None:
+            res = await synthesize_preferred_speech(
+                spoken_text,
+                db=db,
+                language=language,
+                voice_id=speaker,
+                output_audio_codec="mp3",
+                sample_rate=24000,
+            )
+            pcm_bytes = mp3_to_exotel_pcm(res.audio_bytes, target_sample_rate=target_sample_rate)
+        else:
+            res = await synthesize_sarvam_tts(
+                spoken_text,
+                language=language,
+                voice_id=speaker,
+                output_audio_codec="mp3",
+                sample_rate=22050,
+                pace=settings.TELEPHONY_TTS_PACE,
+                temperature=settings.TELEPHONY_TTS_TEMPERATURE,
+                pitch=settings.TELEPHONY_TTS_PITCH,
+            )
+            pcm_bytes = mp3_to_exotel_pcm(res.audio_bytes, target_sample_rate=target_sample_rate)
+    except SarvamTtsError as exc:
+        raise VoiceOrchestratorError(exc.code, exc.message) from exc
     raw_chunks = chunk_pcm_for_exotel(pcm_bytes)
     return [encode_pcm_base64(chunk) for chunk in raw_chunks]
+
+
+async def stream_exotel_speech_pcm(
+    text_segments: AsyncIterator[str],
+    *,
+    language: str = "English",
+    target_sample_rate: int = 8000,
+    voice_id: Optional[str] = None,
+) -> AsyncIterator[bytes]:
+    """Stream natural spoken segments directly via Bulbul V4 Flash linear16 8kHz WS into Exotel PCM chunks."""
+    speaker = resolve_telephony_speaker(language, voice_id=voice_id)
+    pcm_carry = bytearray()
+    chunk_target = 6400  # 400ms @ 8kHz 16-bit mono (multiple of 320)
+
+    async def _normalized_segments() -> AsyncIterator[str]:
+        async for raw_seg in text_segments:
+            spoken = normalize_text_for_telephone_speech(raw_seg, language=language)
+            if spoken:
+                yield spoken
+
+    async for audio_bytes, _media_type, _sp in stream_sarvam_tts_websocket(
+        _normalized_segments(),
+        language=language,
+        voice_id=speaker,
+        sample_rate=target_sample_rate,
+        output_audio_codec="linear16",
+        pace=settings.TELEPHONY_TTS_PACE,
+        temperature=settings.TELEPHONY_TTS_TEMPERATURE,
+        pitch=settings.TELEPHONY_TTS_PITCH,
+        min_buffer_size=30,
+        max_chunk_length=110,
+    ):
+        if not audio_bytes:
+            continue
+        usable = len(audio_bytes) - (len(audio_bytes) % 2)
+        if usable <= 0:
+            continue
+        pcm_carry.extend(audio_bytes[:usable])
+        while len(pcm_carry) >= chunk_target:
+            out = bytes(pcm_carry[:chunk_target])
+            del pcm_carry[:chunk_target]
+            for aligned in chunk_pcm_for_exotel(out, chunk_size=chunk_target):
+                yield aligned
+
+    if pcm_carry:
+        usable = len(pcm_carry) - (len(pcm_carry) % 2)
+        if usable > 0:
+            for aligned in chunk_pcm_for_exotel(bytes(pcm_carry[:usable]), chunk_size=chunk_target):
+                yield aligned
+
+
+async def stream_telephone_reply(
+    db: Session,
+    *,
+    caller_text: str,
+    history: List[Dict[str, str]],
+    language: str,
+    customer_id: Optional[uuid.UUID] = None,
+    customer_name: Optional[str] = None,
+    fallback_language: str = "Telugu",
+    identity_verified: bool = False,
+) -> AsyncIterator[Dict[str, Any]]:
+    """Stream telephone AI response tokens sharing unified intent + hybrid RAG orchestration."""
+    validated_lang = validate_language(language, allow_auto=True)
+    switched_to = detect_language_switch(caller_text)
+    if switched_to:
+        validated_lang = switched_to
+
+    async for ev in stream_assistant_response(
+        db,
+        query=caller_text,
+        history=history,
+        customer_id=customer_id,
+        customer_name=customer_name,
+        language_override=validated_lang,
+        fallback_language=fallback_language,
+        channel="telephone",
+        identity_verified=identity_verified,
+        max_tokens_override=220,
+    ):
+        yield ev
 
 
 async def generate_telephone_reply(
@@ -89,85 +205,39 @@ async def generate_telephone_reply(
     caller_text: str,
     history: List[Dict[str, str]],
     language: str,
+    customer_id: Optional[uuid.UUID] = None,
+    customer_name: Optional[str] = None,
+    fallback_language: str = "Telugu",
+    identity_verified: bool = False,
 ) -> Dict[str, Any]:
-    """Generate a concise, RAG-grounded telephone response via Gemini 2.5 Flash."""
-    validated_lang = validate_language(language)
-    lang_meta = SUPPORTED_LANGUAGES[validated_lang]
-    app_settings = SettingsService(db).get_or_create_default()
-
-    # Check if caller asked to switch language or escalate to a human agent
+    """Generate a telephone call-agent response sharing the unified intent + hybrid RAG orchestrator."""
+    validated_lang = validate_language(language, allow_auto=True)
     switched_to = detect_language_switch(caller_text)
     if switched_to:
         validated_lang = switched_to
-        lang_meta = SUPPORTED_LANGUAGES[validated_lang]
 
-    escalation_requested = detect_escalation_request(caller_text)
-    top_k = max(1, min(20, app_settings.rag_top_k))
-    total_chunks, matches, _mode = await KnowledgeService(db).search_knowledge_hybrid(
-        caller_text, top_k=top_k
+    res = await generate_assistant_response(
+        db,
+        query=caller_text,
+        history=history,
+        customer_id=customer_id,
+        customer_name=customer_name,
+        language_override=validated_lang,
+        fallback_language=fallback_language,
+        channel="telephone",
+        identity_verified=identity_verified,
+        max_tokens_override=240,
     )
-
-    context_blocks = [
-        f"[Source: {m['document_name']} | Chunk #{m['chunk_index']}]\n{m['content']}"
-        for m in matches
-    ]
-    context_text = "\n\n".join(context_blocks)
-
-    escalation_note = ""
-    if escalation_requested and app_settings.human_transfer_enabled:
-        escalation_note = (
-            f" The caller requested human support. Acknowledge politely and mention that "
-            f"you are flagging this call for {app_settings.escalation_queue}."
-        )
-
-    system_prompt = (
-        "You are the HEITS AI Telephone Customer Support Agent answering an incoming phone call. "
-        f"{lang_meta['instruction']} "
-        "Keep every reply short, warm, and natural for phone audio (1 to 3 concise sentences). "
-        "Never use markdown, bullet points, or URLs. "
-        "STRICT GROUNDING RULE: Answer factual questions about HEITS using ONLY the Retrieved "
-        "Knowledge Base Context and conversation history. If the answer is not in the retrieved "
-        "documents, state clearly that you do not have that detail in the knowledge base and offer "
-        "to clarify or note it for a HEITS human specialist."
-        + escalation_note
-    )
-
-    if settings.GEMINI_API_KEY:
-        model_name = settings.GEMINI_MODEL or "gemini-2.5-flash"
-        reply_text = await _call_gemini(
-            api_key=settings.GEMINI_API_KEY,
-            model=model_name,
-            system_prompt=system_prompt,
-            context_text=context_text,
-            history=history,
-            query=caller_text,
-            temperature=app_settings.temperature,
-            max_tokens=min(240, app_settings.max_tokens),
-        )
-        return {
-            "text": reply_text,
-            "language": validated_lang,
-            "escalation_status": "offered" if escalation_requested else "none",
-            "grounded": len(matches) > 0,
-            "sources": matches,
-            "total_chunks_searched": total_chunks,
-        }
-
-    # Honest fallback if GEMINI_API_KEY is missing
-    if matches:
-        reply_text = matches[0]["content"]
-    else:
-        reply_text = (
-            "I am the HEITS AI customer support assistant. Our live AI language model is "
-            "not configured yet, and no matching document was found in the knowledge base."
-        )
     return {
-        "text": reply_text,
-        "language": validated_lang,
-        "escalation_status": "offered" if escalation_requested else "none",
-        "grounded": len(matches) > 0,
-        "sources": matches,
-        "total_chunks_searched": total_chunks,
+        "text": res["text"],
+        "language": res["language"],
+        "escalation_status": res.get("escalation_status", "none"),
+        "grounded": res.get("grounded", False),
+        "intent_route": res.get("intent_route"),
+        "rag_used": res.get("rag_used", False),
+        "general_knowledge_used": res.get("general_knowledge_used", False),
+        "sources": res.get("sources", []),
+        "total_chunks_searched": res.get("total_chunks_searched", 0),
     }
 
 
@@ -178,17 +248,24 @@ async def build_post_call_summary(
     language: str,
     escalation_status: str = "none",
 ) -> Dict[str, Any]:
-    """Generate structured CallSummary fields after a telephone call ends."""
+    """Generate structured CallSummary + MyShopzzy sales CRM fields after a telephone call ends."""
+    from app.services.sales_crm_service import extract_sales_crm_insights
+
     customer_turns = [t["content"] for t in transcripts if t.get("speaker") == "customer"]
     customer_issue = customer_turns[0][:240] if customer_turns else "No caller speech captured"
 
+    crm = extract_sales_crm_insights(transcripts)
     summary_text = await generate_conversation_summary(
         transcripts,
         duration_seconds=duration_seconds,
         language=language,
     )
 
-    follow_up_required = escalation_status != "none" or len(customer_turns) == 0
+    follow_up_required = (
+        escalation_status != "none"
+        or bool(crm.get("callback_requested"))
+        or len(customer_turns) == 0
+    )
     resolution_status = (
         "escalated"
         if escalation_status == "escalated"
@@ -203,4 +280,8 @@ async def build_post_call_summary(
         "resolution_status": resolution_status,
         "follow_up_required": follow_up_required,
         "escalation_status": escalation_status,
+        "lead_status": crm.get("lead_status"),
+        "business_type": crm.get("business_type"),
+        "recommended_plan": crm.get("recommended_plan"),
+        "call_outcome": crm.get("call_outcome"),
     }

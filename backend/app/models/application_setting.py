@@ -34,8 +34,9 @@ class ApplicationSetting(TimestampMixin, Base):
         String(80), default="piper", nullable=False
     )
     voice_profile: Mapped[str] = mapped_column(
-        String(80), default="en_US-lessac-medium", nullable=False
+        String(80), default="sunny_en_social", nullable=False
     )
+    speech_pace: Mapped[float] = mapped_column(Float, default=0.98, nullable=False)
     language: Mapped[str] = mapped_column(String(40), default="English", nullable=False)
     memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     memory_window_turns: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
@@ -50,6 +51,6 @@ class ApplicationSetting(TimestampMixin, Base):
         Float, default=0.65, nullable=False
     )
     escalation_queue: Mapped[str] = mapped_column(
-        String(120), default="HEITS Tier-2 Solutions Desk", nullable=False
+        String(120), default="MyShopzzy Sales & Onboarding Team", nullable=False
     )
     escalation_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -29,6 +29,10 @@ class CallSummaryOut(BaseModel):
     resolution_status: str
     follow_up_required: bool
     escalation_status: str
+    lead_status: Optional[str] = None
+    business_type: Optional[str] = None
+    recommended_plan: Optional[str] = None
+    call_outcome: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

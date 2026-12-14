@@ -45,8 +45,11 @@ async def create_customer(
 async def list_customers(
     limit: int = Query(default=20, ge=1, le=100, description="Maximum items to return."),
     offset: int = Query(default=0, ge=0, description="Pagination offset."),
-    search: Optional[str] = Query(default=None, description="Search by name, email, phone, or category."),
+    search: Optional[str] = Query(default=None, description="Search by name, email, phone, business, plan, or category."),
     customer_type: Optional[str] = Query(default=None, description="Filter by New/Returning Customer."),
+    lead_status: Optional[str] = Query(default=None, description="Filter by Hot, Warm, or Cold lead status."),
+    follow_up_status: Optional[str] = Query(default=None, description="Filter by follow-up status."),
+    callback_requested: Optional[bool] = Query(default=None, description="Filter leads requiring callback."),
     db: Session = Depends(get_db),
 ) -> CustomersResponse:
     items, total = CustomerService(db).list_customers(
@@ -54,6 +57,9 @@ async def list_customers(
         offset=offset,
         search=search,
         customer_type=customer_type,
+        lead_status=lead_status,
+        follow_up_status=follow_up_status,
+        callback_requested=callback_requested,
     )
     return CustomersResponse(
         status="ok",

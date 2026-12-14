@@ -1,8 +1,8 @@
 {
-  "name": "heits-ai-voice-assistant",
+  "name": "myshopzzy-ai-sales-agent",
   "private": true,
   "version": "1.0.0",
-  "description": "HEITS AI VOICE ASSISTANT - Enterprise AI Customer Support Frontend",
+  "description": "MyShopzzy AI Sales Calling Agent & CRM Frontend",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",

@@ -32,6 +32,7 @@ class DocumentChunk(TimestampMixin, Base):
         index=True,
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     token_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     embedding_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

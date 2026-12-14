@@ -1,7 +1,7 @@
 """Dashboard overview statistics schemas."""
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -43,6 +43,12 @@ class DashboardMetrics(BaseModel):
     completed_conversations: int = 0
     knowledge_documents: int = 0
     knowledge_chunks: int = 0
+    hot_leads: int = 0
+    warm_leads: int = 0
+    cold_leads: int = 0
+    callbacks_pending: int = 0
+    demos_scheduled: int = 0
+    lead_status_breakdown: Dict[str, int] = Field(default_factory=dict)
     language_usage: List[LanguageUsageItem] = Field(default_factory=list)
     recent_conversations: List[RecentConversationSummary] = Field(default_factory=list)
 

@@ -152,11 +152,15 @@ class ExotelProvider(TelephonyProvider):
             or params.get("To")
             or params.get("to")
             or settings.EXOTEL_VIRTUAL_NUMBER
-            or "HEITS-EXOPHONE"
+            or "MYSHOPZZY-EXOPHONE"
         ).strip()
-        direction = str(params.get("Direction") or "incoming").strip().lower()
-        if direction not in ("incoming", "inbound"):
-            raise ValueError("HEITS supports incoming calls only.")
+        raw_dir = str(params.get("Direction") or "incoming").strip().lower()
+        if raw_dir in ("incoming", "inbound"):
+            direction = "incoming"
+        elif raw_dir in ("outgoing", "outbound"):
+            direction = "outbound"
+        else:
+            raise ValueError("Unsupported call direction. Expected incoming or outbound.")
 
         reserved_keys = {
             "CallSid",
@@ -179,7 +183,7 @@ class ExotelProvider(TelephonyProvider):
             provider_call_id=call_sid,
             caller_number=caller,
             destination_number=destination,
-            direction="incoming",
+            direction=direction,
             status="ringing",
             custom_parameters=custom_params,
         )
@@ -212,7 +216,7 @@ class ExotelProvider(TelephonyProvider):
             params.get("CallTo")
             or params.get("To")
             or settings.EXOTEL_VIRTUAL_NUMBER
-            or "HEITS-EXOPHONE"
+            or "MYSHOPZZY-EXOPHONE"
         ).strip()
 
         failure_reason = params.get("Reason") or params.get("ErrorMessage")

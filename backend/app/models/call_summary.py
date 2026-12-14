@@ -40,6 +40,10 @@ class CallSummary(TimestampMixin, Base):
     escalation_status: Mapped[str] = mapped_column(
         String(40), default="none", nullable=False
     )
+    lead_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    business_type: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    recommended_plan: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    call_outcome: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
 
     call_session: Mapped[CallSession] = relationship(
         "CallSession", back_populates="summary"

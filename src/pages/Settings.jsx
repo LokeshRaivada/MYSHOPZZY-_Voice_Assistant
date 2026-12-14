@@ -17,19 +17,20 @@ import {
 } from 'lucide-react';
 import { DEFAULT_SETTINGS } from '../data/demoData';
 import BackendOfflineNotice from '../components/BackendOfflineNotice';
+import VoiceCloningSection from '../components/VoiceCloningSection';
 import { settingsApi } from '../services/api';
 
 const STORAGE_KEY = 'heits_ai_local_settings';
 
-const LEGACY_CLOUD_VALUES = /deepgram|elevenlabs|gpt-4|claude|gemini|aria-enterprise|alloy|shimmer/i;
+const LEGACY_OLD_VALUES = /deepgram|elevenlabs|gpt-4|claude|aria-enterprise|alloy|shimmer|ollama|qwen|faster-whisper|piper|en_US-|te_IN-|hi_IN-/i;
 
 function sanitizeSettingsCache(raw) {
   if (!raw || typeof raw !== 'object') return DEFAULT_SETTINGS;
   const next = { ...DEFAULT_SETTINGS, ...raw };
-  if (LEGACY_CLOUD_VALUES.test(next.aiModel || '')) next.aiModel = DEFAULT_SETTINGS.aiModel;
-  if (LEGACY_CLOUD_VALUES.test(next.sttProvider || '')) next.sttProvider = DEFAULT_SETTINGS.sttProvider;
-  if (LEGACY_CLOUD_VALUES.test(next.ttsProvider || '')) next.ttsProvider = DEFAULT_SETTINGS.ttsProvider;
-  if (LEGACY_CLOUD_VALUES.test(next.voiceProfile || '')) next.voiceProfile = DEFAULT_SETTINGS.voiceProfile;
+  if (LEGACY_OLD_VALUES.test(next.aiModel || '')) next.aiModel = DEFAULT_SETTINGS.aiModel;
+  if (LEGACY_OLD_VALUES.test(next.sttProvider || '')) next.sttProvider = DEFAULT_SETTINGS.sttProvider;
+  if (LEGACY_OLD_VALUES.test(next.ttsProvider || '')) next.ttsProvider = DEFAULT_SETTINGS.ttsProvider;
+  if (LEGACY_OLD_VALUES.test(next.voiceProfile || '')) next.voiceProfile = DEFAULT_SETTINGS.voiceProfile;
   return next;
 }
 
@@ -48,6 +49,7 @@ function mapApiToUi(s) {
     sttProvider: s.stt_provider,
     ttsProvider: s.tts_provider,
     voiceProfile: s.voice_profile,
+    speechPace: Number(s.speech_pace ?? 0.98),
     language: s.language,
     memoryEnabled: s.memory_enabled,
     memoryWindowTurns: s.memory_window_turns,
@@ -68,6 +70,7 @@ function mapUiToApi(c) {
     stt_provider: c.sttProvider,
     tts_provider: c.ttsProvider,
     voice_profile: c.voiceProfile,
+    speech_pace: Number(c.speechPace ?? 0.98),
     language: c.language,
     memory_enabled: c.memoryEnabled,
     memory_window_turns: c.memoryWindowTurns,
@@ -204,8 +207,8 @@ export function Settings({
   const installedModels =
     llmMeta?.installed_models && llmMeta.installed_models.length > 0
       ? llmMeta.installed_models
-      : [llmMeta?.model || 'qwen2.5:3b'];
-  const piperVoices = ttsMeta?.voices || [];
+      : [llmMeta?.model || 'gemini-2.5-flash'];
+  const sarvamVoices = ttsMeta?.voices || [];
 
   if (!backendOnline) {
     return (
@@ -229,7 +232,7 @@ export function Settings({
             <Info size={12} /> System Configuration
           </span>
           <span>
-            Manage local Ollama LLM, faster-whisper STT, Piper TTS, hybrid RAG, and phone line settings.
+            Manage Gemini 2.5 Flash, Sarvam Saaras v4 STT, Sarvam Bulbul v4 Flash TTS, Qdrant RAG, and phone line settings.
           </span>
         </div>
       </div>
@@ -268,7 +271,7 @@ export function Settings({
                 />
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                {llmMeta?.display_name || 'Ollama (Local)'} · {llmMeta?.model}
+                {llmMeta?.display_name || 'Google Gemini API'} · {llmMeta?.model || 'gemini-2.5-flash'}
               </div>
             </div>
 
@@ -278,7 +281,7 @@ export function Settings({
                 <StatusBadge ok={Boolean(sttMeta?.ready)} label={sttMeta?.status || 'Not Ready'} />
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                {sttMeta?.configured_provider} ({sttMeta?.model}, {sttMeta?.device})
+                Sarvam AI · {sttMeta?.model || 'saaras:v4'}
               </div>
             </div>
 
@@ -286,13 +289,13 @@ export function Settings({
               <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
                 <strong style={{ fontSize: '0.84rem' }}>Voice Output</strong>
                 <StatusBadge
-                  ok={Boolean(ttsMeta?.piper_ready)}
-                  warn={!ttsMeta?.piper_ready && Boolean(ttsMeta?.browser_ready)}
+                  ok={Boolean(ttsMeta?.sarvam_ready)}
+                  warn={!ttsMeta?.sarvam_ready && Boolean(ttsMeta?.browser_ready)}
                   label={ttsMeta?.status || 'Fallback'}
                 />
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                Piper Primary · {piperVoices.length} voice models
+                Sarvam Bulbul v4 Flash · {sarvamVoices.length} voices
               </div>
             </div>
 
@@ -302,8 +305,8 @@ export function Settings({
                 <StatusBadge ok={Boolean(ragMeta?.ready)} label={ragMeta?.retrieval || 'Ready'} />
               </div>
               <div className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                {ragMeta?.documents_count ?? 0} docs · {ragMeta?.embedded_chunks_count ?? 0}/
-                {ragMeta?.chunks_count ?? 0} embedded ({ragMeta?.embedding_model || 'all-minilm'})
+                {ragMeta?.documents_count ?? 0} docs · {ragMeta?.embedded_chunks_count ?? 0}{' '}
+                vectors in Qdrant ({ragMeta?.embedding_model || 'gemini-embedding-2'})
               </div>
             </div>
           </div>
@@ -338,7 +341,7 @@ export function Settings({
             <div className="card-title-group">
               <h2 className="card-title">
                 <Cpu size={18} color="var(--primary)" />
-                Local Language Model (Ollama)
+                Language Model (Google Gemini API)
               </h2>
               <p className="card-subtitle">Configure response creativity and length</p>
             </div>
@@ -359,7 +362,7 @@ export function Settings({
                 id="llm-provider-read"
                 type="text"
                 className="input-control"
-                value={llmMeta ? llmMeta.display_name || 'Ollama (Local)' : 'Ollama (Local)'}
+                value={llmMeta ? llmMeta.display_name || 'Google Gemini API' : 'Google Gemini API'}
                 readOnly
                 disabled
               />
@@ -377,7 +380,7 @@ export function Settings({
               >
                 {installedModels.map((modelName) => (
                   <option key={modelName} value={modelName}>
-                    {modelName} (Local)
+                    {modelName}
                   </option>
                 ))}
               </select>
@@ -425,106 +428,155 @@ export function Settings({
 
       {/* Tab 2: Speech & TTS */}
       {activeTab === 'speech' && (
-        <section className="card">
-          <div className="card-header">
-            <div className="card-title-group">
-              <h2 className="card-title">
-                <Mic size={18} color="var(--accent)" />
-                Speech Recognition & Voice Synthesis
-              </h2>
-              <p className="card-subtitle">
-                Configure speech recognition, neural voice playback, and fallback options
-              </p>
+        <>
+          <section className="card">
+            <div className="card-header">
+              <div className="card-title-group">
+                <h2 className="card-title">
+                  <Mic size={18} color="var(--accent)" />
+                  Speech Recognition & Voice Synthesis
+                </h2>
+                <p className="card-subtitle">
+                  Configure speech recognition, neural voice playback, and fallback options
+                </p>
+              </div>
+              {sttMeta && <StatusBadge ok={Boolean(sttMeta.ready)} label={`STT: ${sttMeta.status}`} />}
             </div>
-            {sttMeta && <StatusBadge ok={Boolean(sttMeta.ready)} label={`STT: ${sttMeta.status}`} />}
-          </div>
-          <div className="card-body form-grid">
-            <div className="form-field">
-              <label className="form-label" htmlFor="stt-select">
-                <span>Speech Recognition</span>
-                <span className="tabular-nums" style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
-                  {sttMeta ? `${sttMeta.model} · ${sttMeta.device}` : 'small · CPU'}
-                </span>
-              </label>
-              <select
-                id="stt-select"
-                className="select-control"
-                value={config.sttProvider}
-                onChange={(e) => updateField('sttProvider', e.target.value)}
-              >
-                <option value="faster-whisper">faster-whisper (Local Speech-to-Text)</option>
-              </select>
-            </div>
-
-            <div className="form-field">
-              <label className="form-label" htmlFor="tts-select">
-                <span>Voice Output Engine</span>
-                <span style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
-                  Fallback: Browser SpeechSynthesis
-                </span>
-              </label>
-              <select
-                id="tts-select"
-                className="select-control"
-                value={config.ttsProvider}
-                onChange={(e) => updateField('ttsProvider', e.target.value)}
-              >
-                <option value="piper">
-                  Piper Neural Voice (Primary{ttsMeta && !ttsMeta.piper_ready ? ' — Unavailable' : ''})
-                </option>
-                <option value="browser">Browser Voice (Fallback)</option>
-              </select>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+            <div className="card-body form-grid">
               <div className="form-field">
-                <label className="form-label" htmlFor="voice-select">
-                  Default Voice Model
+                <label className="form-label" htmlFor="stt-select">
+                  <span>Speech Recognition</span>
+                  <span className="tabular-nums" style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
+                    {sttMeta ? `${sttMeta.model} · keyterm prompting` : 'saaras:v4'}
+                  </span>
                 </label>
                 <select
-                  id="voice-select"
+                  id="stt-select"
                   className="select-control"
-                  value={config.voiceProfile}
-                  onChange={(e) => updateField('voiceProfile', e.target.value)}
+                  value={config.sttProvider}
+                  onChange={(e) => updateField('sttProvider', e.target.value)}
                 >
-                  {piperVoices.length === 0 ? (
-                    <option value="en_US-lessac-medium">en_US-lessac-medium</option>
-                  ) : (
-                    piperVoices.map((v) => (
-                      <option key={v.voice_id} value={v.voice_id}>
-                        {v.voice_id} ({v.language})
-                      </option>
-                    ))
-                  )}
+                  <option value="sarvam-saaras-v4">Sarvam AI Saaras v4 (Multilingual Indian STT)</option>
                 </select>
               </div>
 
               <div className="form-field">
-                <label className="form-label" htmlFor="lang-select">
-                  Default Language
+                <label className="form-label" htmlFor="tts-select">
+                  <span>Voice Output Engine</span>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
+                    Fallback: Browser SpeechSynthesis
+                  </span>
                 </label>
                 <select
-                  id="lang-select"
+                  id="tts-select"
                   className="select-control"
-                  value={config.language}
-                  onChange={(e) => updateField('language', e.target.value)}
+                  value={config.ttsProvider}
+                  onChange={(e) => updateField('ttsProvider', e.target.value)}
                 >
-                  <option value="English">English</option>
-                  <option value="Telugu">Telugu (తెలుగు)</option>
-                  <option value="Hindi">Hindi (हिन्दी)</option>
+                  <option value="sarvam-bulbul-v4-flash">
+                    Sarvam Bulbul v4 Flash (Primary{ttsMeta && !ttsMeta.sarvam_ready ? ' — Missing Key' : ''})
+                  </option>
+                  <option value="browser">Browser Voice (Fallback)</option>
                 </select>
               </div>
-            </div>
 
-            {piperVoices.length > 0 && (
-              <div style={{ fontSize: '0.78rem', color: 'var(--muted)', lineHeight: 1.5 }}>
-                <Volume2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                <strong>Available Voices:</strong>{' '}
-                {piperVoices.map((v) => v.voice_id).join(', ')}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="voice-select">
+                    Default Voice Persona
+                  </label>
+                  <select
+                    id="voice-select"
+                    className="select-control"
+                    value={config.voiceProfile}
+                    onChange={(e) => updateField('voiceProfile', e.target.value)}
+                  >
+                    {sarvamVoices.length === 0 ? (
+                      <option value="simran_en_customer">simran_en_customer</option>
+                    ) : (
+                      sarvamVoices.map((v) => (
+                        <option key={v.voice_id} value={v.voice_id}>
+                          {v.voice_id} ({v.language})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="lang-select">
+                    Default Language
+                  </label>
+                  <select
+                    id="lang-select"
+                    className="select-control"
+                    value={config.language}
+                    onChange={(e) => updateField('language', e.target.value)}
+                  >
+                    <option value="English">English</option>
+                    <option value="Telugu">Telugu (తెలుగు)</option>
+                    <option value="Hindi">Hindi (हिन्दी)</option>
+                  </select>
+                </div>
               </div>
-            )}
-          </div>
-        </section>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="speech-pace-range">
+                  <span>Speech Speed (Pace)</span>
+                  <span className="tabular-nums">
+                    {Number(config.speechPace ?? 1.2).toFixed(2)}x
+                    {Math.abs(Number(config.speechPace ?? 1.2) - 1.2) < 0.01 ? ' (Recommended)' : ''}
+                  </span>
+                </label>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    id="speech-pace-range"
+                    type="range"
+                    min="0.7"
+                    max="1.6"
+                    step="0.05"
+                    style={{ flex: '1 1 200px' }}
+                    value={Number(config.speechPace ?? 1.2)}
+                    onChange={(e) => updateField('speechPace', parseFloat(e.target.value))}
+                  />
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {[1.0, 1.1, 1.2, 1.3].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`btn btn-sm ${
+                          Math.abs(Number(config.speechPace ?? 1.2) - preset) < 0.01
+                            ? 'btn-primary'
+                            : 'btn-secondary'
+                        }`}
+                        onClick={() => updateField('speechPace', preset)}
+                      >
+                        {preset.toFixed(1)}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                  Applies uniformly across microphone voice, typed chat, telephone calls, and English/Telugu/Hindi playback while keeping your cloned pitch intact.
+                </span>
+              </div>
+
+              {sarvamVoices.length > 0 && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--muted)', lineHeight: 1.5 }}>
+                  <Volume2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  <strong>Available Voices:</strong>{' '}
+                  {sarvamVoices.map((v) => v.voice_id).join(', ')}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <VoiceCloningSection
+            backendOnline={backendOnline}
+            onNotify={onNotify}
+            speechPace={Number(config.speechPace ?? 1.2)}
+          />
+        </>
       )}
 
       {/* Tab 3: Knowledge / RAG */}
@@ -630,8 +682,8 @@ export function Settings({
                   className="input-control"
                   value={
                     ragMeta
-                      ? `${ragMeta.documents_count} docs · ${ragMeta.embedded_chunks_count ?? 0}/${ragMeta.chunks_count} embedded (${ragMeta.embedding_model || 'all-minilm'})`
-                      : 'Local document search active'
+                      ? `${ragMeta.documents_count} docs · ${ragMeta.embedded_chunks_count ?? 0} vectors in Qdrant (${ragMeta.embedding_model || 'gemini-embedding-2'})`
+                      : 'Qdrant vector search configured'
                   }
                   readOnly
                   disabled

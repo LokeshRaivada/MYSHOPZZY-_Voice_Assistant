@@ -51,12 +51,18 @@ class CustomerService:
         offset: int = 0,
         search: Optional[str] = None,
         customer_type: Optional[str] = None,
+        lead_status: Optional[str] = None,
+        follow_up_status: Optional[str] = None,
+        callback_requested: Optional[bool] = None,
     ) -> Tuple[List[Customer], int]:
         return self.repo.list(
             limit=limit,
             offset=offset,
             search=search,
             customer_type=customer_type,
+            lead_status=lead_status,
+            follow_up_status=follow_up_status,
+            callback_requested=callback_requested,
         )
 
     def get_customer(self, customer_id: UUID) -> Customer:

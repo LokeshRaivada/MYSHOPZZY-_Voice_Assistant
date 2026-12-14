@@ -91,7 +91,7 @@ export function LiveConversations({
         if (!active) return;
         const msgs = (res.data?.messages || []).map((m) => ({
           id: m.id,
-          speaker: m.speaker === 'customer' ? 'Customer' : 'HEITS AI',
+          speaker: m.speaker === 'customer' ? 'Customer' : 'MyShopzzy AI',
           text: m.content,
           timestamp: (m.recorded_at || '').slice(11, 16),
         }));

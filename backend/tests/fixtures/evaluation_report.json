@@ -1,0 +1,169 @@
+{
+  "whisper_baseline": {
+    "engine": "faster-whisper small (cpu/int8)",
+    "sample_count": 6,
+    "avg_wer": 0.5033,
+    "avg_proper_noun_accuracy": 0.375,
+    "median_latency_ms": 7002.59,
+    "p95_latency_ms": 8322.19,
+    "results": [
+      {
+        "id": "en_indian_name_ap_village",
+        "category": "indian_english_names_locations",
+        "language": "English",
+        "detected_language": "English",
+        "reference": "Hello, my name is Raivada Lokesh calling from Anakapalle regarding HEITS software support.",
+        "hypothesis": "Hello, my name is Raiwada Lokesh calling from Anacapalli regarding Hyde Software Support.",
+        "wer": 0.2308,
+        "proper_noun_accuracy": 0.25,
+        "latency_ms": 8322.19
+      },
+      {
+        "id": "en_gmr_rajam_tadipatri",
+        "category": "indian_names_and_villages",
+        "language": "English",
+        "detected_language": "English",
+        "reference": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri.",
+        "hypothesis": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri.",
+        "wer": 0.0,
+        "proper_noun_accuracy": 1.0,
+        "latency_ms": 4712.06
+      },
+      {
+        "id": "te_lokesh_rajam",
+        "category": "telugu",
+        "language": "Telugu",
+        "detected_language": "Hindi",
+        "reference": "నమస్కారం, లోకేష్ అర్హత మరియు రాజం కార్యాలయం గురించి చెప్పండి.",
+        "hypothesis": "नमस्कारम, लोकेश अरहता बर्यु राजम कार्यालयम गुरिंची चब पन्दी",
+        "wer": 1.0,
+        "proper_noun_accuracy": 0.0,
+        "latency_ms": 6762.15
+      },
+      {
+        "id": "hi_lokesh_anakapalle",
+        "category": "hindi",
+        "language": "Hindi",
+        "detected_language": "Hindi",
+        "reference": "नमस्ते, लोकेश की योग्यता और अनकापल्ले कार्यालय के बारे में बताइए।",
+        "hypothesis": "नमस्ते लोकेश की योगिता और अन्कापल्ले कार्यालै के बारे में बताएए.",
+        "wer": 0.2174,
+        "proper_noun_accuracy": 0.5,
+        "latency_ms": 7243.02
+      },
+      {
+        "id": "codemix_te_en",
+        "category": "telugu_english_codemix",
+        "language": "Telugu",
+        "detected_language": "Telugu",
+        "reference": "Hi, Venkatesh Naidu qualification మరియు HEITS office hours చెప్పండి.",
+        "hypothesis": "సాకలార్ మాపారింిత్వంత్� bank of is a",
+        "wer": 1.0,
+        "proper_noun_accuracy": 0.0,
+        "latency_ms": 60571.05
+      },
+      {
+        "id": "codemix_hi_en",
+        "category": "hindi_english_codemix",
+        "language": "Hindi",
+        "detected_language": "Hindi",
+        "reference": "Hello, Priyanka Reddy from Srikakulam के लिए HEITS pricing details दीजिए.",
+        "hypothesis": "Hello, Priyanka Reddy from Shreeka Kulam ke liye Heights Pricing details dejiye.",
+        "wer": 0.5714,
+        "proper_noun_accuracy": 0.5,
+        "latency_ms": 5348.99
+      }
+    ]
+  },
+  "sarvam_stt": {
+    "executed": true,
+    "model": "saaras:v4",
+    "sample_count": 6,
+    "avg_wer": 0.6154,
+    "avg_proper_noun_accuracy": 0.625,
+    "median_latency_ms": 1310.39,
+    "p95_latency_ms": 1724.92,
+    "results": [
+      {
+        "id": "en_indian_name_ap_village",
+        "language": "English",
+        "detected_language": "English",
+        "wer": 0.0769,
+        "proper_noun_accuracy": 0.75,
+        "latency_ms": 1744.38,
+        "hypothesis": "Hello, my name is Raivada Lokesh calling from Enakapalle regarding HEITS software support."
+      },
+      {
+        "id": "en_gmr_rajam_tadipatri",
+        "language": "English",
+        "detected_language": "English",
+        "wer": 0.0,
+        "proper_noun_accuracy": 1.0,
+        "latency_ms": 1240.46,
+        "hypothesis": "Srinivasa Rao graduated from GMR Institute of Technology in Rajam and works near Tadipatri."
+      },
+      {
+        "id": "te_lokesh_rajam",
+        "language": "Telugu",
+        "detected_language": "Telugu",
+        "wer": 0.0,
+        "proper_noun_accuracy": 1.0,
+        "latency_ms": 1724.92,
+        "hypothesis": "నమస్కారం, లోకేష్ అర్హత మరియు రాజం కార్యాలయం గురించి చెప్పండి."
+      },
+      {
+        "id": "hi_lokesh_anakapalle",
+        "language": "Hindi",
+        "detected_language": "Hindi",
+        "wer": 0.0,
+        "proper_noun_accuracy": 1.0,
+        "latency_ms": 1156.87,
+        "hypothesis": "नमस्ते, लोकेश की योग्यता और अनकापल्ले कार्यालय के बारे में बताइए।"
+      },
+      {
+        "id": "codemix_te_en",
+        "language": "Telugu",
+        "detected_language": "Telugu",
+        "wer": 1.6154,
+        "proper_noun_accuracy": 0.0,
+        "latency_ms": 1323.64,
+        "hypothesis": "హాయ్, వెంకటేష్ నాయుడు క్వాలిఫికేషన్ మరియు హైట్స్ ఆఫీస్ అవర్స్ చెప్పండి."
+      },
+      {
+        "id": "codemix_hi_en",
+        "language": "Hindi",
+        "detected_language": "Hindi",
+        "wer": 2.0,
+        "proper_noun_accuracy": 0.0,
+        "latency_ms": 1297.13,
+        "hypothesis": "हेलो, प्रियंका रेड्डी फ्रॉम श्रीकाकुलम के लिए हेइट्स प्राइसिंग डिटेल्स दीजिए।"
+      }
+    ]
+  },
+  "sarvam_tts": {
+    "executed": true,
+    "model": "bulbul:v4-flash",
+    "median_latency_ms": 1444.9,
+    "p95_latency_ms": 1444.9
+  },
+  "gemini_and_qdrant_rag": {
+    "executed": true,
+    "qdrant": {
+      "connected": true,
+      "mode": "remote",
+      "collection_name": "heits_knowledge_chunks",
+      "collection_exists": true,
+      "points_count": 22,
+      "vector_dimension": 1536,
+      "status": "Connected"
+    },
+    "embedding_dim": 1536,
+    "embedding_latency_ms": 1676.51,
+    "qdrant_retrieval_latency_ms": 2612.9,
+    "retrieval_mode": "qdrant_hybrid",
+    "total_chunks": 22,
+    "matches_count": 4,
+    "llm_latency_ms": 10495.15,
+    "sample_answer": "Based on the provided context, Raivada Lokesh's educational qualifications are:\n\n* **B.Tech (CSE)** from GMR Institute of Technology, Rajam (CGPA: 8.06, 2023–2027)\n* **Intermediate (MPC)** from Sri Sampath Sai Junior College, Narasannapeta (Percentage: 95.4%, 2021–2023)\n* **SSC** from ZP High School, Saravakota (Percentage: 95.1%, 2021)"
+  }
+}

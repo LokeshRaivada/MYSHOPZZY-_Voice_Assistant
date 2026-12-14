@@ -41,10 +41,19 @@ class CustomerRepository(BaseRepository):
         offset: int = 0,
         search: Optional[str] = None,
         customer_type: Optional[str] = None,
+        lead_status: Optional[str] = None,
+        follow_up_status: Optional[str] = None,
+        callback_requested: Optional[bool] = None,
     ) -> Tuple[List[Customer], int]:
         filters = []
         if customer_type:
             filters.append(Customer.customer_type == customer_type)
+        if lead_status:
+            filters.append(Customer.lead_status == lead_status)
+        if follow_up_status:
+            filters.append(Customer.follow_up_status == follow_up_status)
+        if callback_requested is not None:
+            filters.append(Customer.callback_requested == callback_requested)
         if search:
             pattern = f"%{search.strip()}%"
             filters.append(
@@ -54,6 +63,11 @@ class CustomerRepository(BaseRepository):
                     Customer.phone.ilike(pattern),
                     Customer.external_id.ilike(pattern),
                     Customer.enquiry_category.ilike(pattern),
+                    Customer.business_name.ilike(pattern),
+                    Customer.business_type.ilike(pattern),
+                    Customer.city.ilike(pattern),
+                    Customer.interested_plan.ilike(pattern),
+                    Customer.recommended_plan.ilike(pattern),
                 )
             )
 

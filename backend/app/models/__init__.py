@@ -14,6 +14,7 @@ from app.models.document_chunk import DocumentChunk
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.revoked_token import RevokedToken
 from app.models.user import User
+from app.models.voice_profile import VoiceProfile
 
 __all__ = [
     "ApplicationSetting",
@@ -31,4 +32,5 @@ __all__ = [
     "RevokedToken",
     "TimestampMixin",
     "User",
+    "VoiceProfile",
 ]

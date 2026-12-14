@@ -255,12 +255,8 @@ def test_exotel_end_to_end_call_rag_gemini_multilingual_and_disconnect(
             return "HEITS MVP డెలివరీకి నాలుగు వారాల సమయం పడుతుంది."
         return "Hello! I am the HEITS AI assistant. Our support hours are Monday to Friday, 9 AM to 7 PM IST."
 
-    monkeypatch.setattr(call_orch_module, "_call_gemini", fake_call_gemini)
-    monkeypatch.setattr(
-        voice_orch_module, "_call_gemini", lambda **kwargs: fake_call_gemini(**kwargs)
-    )
-    monkeypatch.setattr(voice_orch_module.settings, "LLM_PROVIDER", "gemini")
-    monkeypatch.setattr(call_orch_module.settings, "GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(voice_orch_module, "generate_gemini_chat", fake_call_gemini)
+    monkeypatch.setattr(voice_orch_module.settings, "GEMINI_API_KEY", "test-gemini-key")
 
     async def fake_synth_chunks(text, *, language="English", target_sample_rate=8000):
         pcm = _make_speech_pcm(duration_ms=250, sample_rate=target_sample_rate)
@@ -374,24 +370,8 @@ def test_exotel_end_to_end_call_rag_gemini_multilingual_and_disconnect(
 
 
 def test_stt_provider_connection_failure_handling(monkeypatch):
-    monkeypatch.setattr(stt_module.settings, "DEEPGRAM_API_KEY", None)
-    monkeypatch.setattr(stt_module.settings, "GROQ_API_KEY", None)
-    monkeypatch.setattr(stt_module.settings, "GEMINI_API_KEY", "fake-stt-key")
-
-    class FailingClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, *args, **kwargs):
-            raise httpx.ConnectError("Provider unreachable")
-
-    monkeypatch.setattr(stt_module.httpx, "AsyncClient", FailingClient)
+    from app.services import sarvam_stt_service as sarvam_stt_module
+    monkeypatch.setattr(sarvam_stt_module.settings, "SARVAM_API_KEY", "")
 
     import asyncio
 
@@ -401,4 +381,154 @@ def test_stt_provider_connection_failure_handling(monkeypatch):
                 _make_speech_pcm(duration_ms=500), sample_rate=8000, language="English"
             )
         )
-    assert exc_info.value.code == "STT_GEMINI_ERROR"
+    assert exc_info.value.code == "SARVAM_API_KEY_MISSING"
+
+
+def test_telephony_personas_pronunciation_normalization_and_echo_immune_vad():
+    from app.services import sarvam_tts_service as tts_svc
+
+    assert tts_svc.resolve_telephony_speaker("English") == "sunny_en_social"
+    assert tts_svc.resolve_telephony_speaker("Telugu") == "tarun_te_narration"
+    assert tts_svc.resolve_telephony_speaker("Hindi") == "tarun_hi_sales"
+
+    normalized_en = call_orch_module.normalize_text_for_telephone_speech(
+        "**MyShopzzy** POS & Shiprocket, SKU, Pro ₹1,999/yr:\n- Hours: 9 AM - 7 PM [MyShopzzy.docx · #0]",
+        language="English",
+    )
+    assert "**" not in normalized_en
+    assert "[MyShopzzy.docx" not in normalized_en
+    assert "My-Shop-zee" in normalized_en
+    assert "P-O-S" in normalized_en
+    assert "Ship-Rocket" in normalized_en
+    assert "One thousand nine hundred and ninety-nine rupees per year" in normalized_en
+    assert "9 AM to 7 PM" in normalized_en
+    assert " and " in normalized_en
+
+    # 60Hz hum + DC offset is rejected cleanly as non-speech (no false barge-in or false trigger)
+    sr = 8000
+    t = np.arange(800) / float(sr)  # 100ms
+    hum_pcm = (2200.0 + 1800.0 * np.sin(2 * np.pi * 60.0 * t)).astype("<i2").tobytes()
+    hum_eval = audio_svc.analyze_pcm_speech_frame(hum_pcm, sample_rate=sr, noise_floor_rms=75.0)
+    assert hum_eval["is_speech"] is False
+    assert hum_eval["is_barge_in"] is False
+
+    # Genuine vocal band speech (450Hz + 1200Hz formant mix) is detected cleanly
+    vocal_pcm = (3500.0 * np.sin(2 * np.pi * 450.0 * t) + 1800.0 * np.sin(2 * np.pi * 1200.0 * t)).astype("<i2").tobytes()
+    vocal_eval = audio_svc.analyze_pcm_speech_frame(vocal_pcm, sample_rate=sr, noise_floor_rms=75.0)
+    assert vocal_eval["is_speech"] is True
+    assert vocal_eval["is_barge_in"] is True
+
+
+def test_exotel_barge_in_clears_playback_while_ignoring_hum_noise(call_client: TestClient, monkeypatch):
+    import time
+
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_API_KEY", None)
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_API_TOKEN", None)
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_WEBHOOK_TOKEN", None)
+
+    async def fake_transcribe(pcm_bytes, *, sample_rate=8000, language="English"):
+        return "Stop, tell me your pricing."
+
+    async def fake_synth_chunks(text, *, language="English", target_sample_rate=8000):
+        # Simulate 4 seconds of audio chunks so playback remains active while caller speaks
+        pcm = _make_speech_pcm(duration_ms=4000, sample_rate=target_sample_rate, amplitude=2500)
+        aligned = audio_svc.chunk_pcm_for_exotel(pcm)
+        return [audio_svc.encode_pcm_base64(c) for c in aligned]
+
+    async def fake_gemini(**_kwargs):
+        return "Sure, pricing depends on project scope."
+
+    monkeypatch.setattr(call_ws_module, "transcribe_telephone_pcm", fake_transcribe)
+    monkeypatch.setattr(call_ws_module, "synthesize_exotel_chunks", fake_synth_chunks)
+    monkeypatch.setattr(voice_orch_module, "generate_gemini_chat", fake_gemini)
+    monkeypatch.setattr(voice_orch_module.settings, "GEMINI_API_KEY", "test-gemini-key")
+
+    sr = 8000
+    t_frame = np.arange(320) / float(sr)  # 40ms frame
+    hum_b64 = base64.b64encode((2000.0 * np.sin(2 * np.pi * 60.0 * t_frame)).astype("<i2").tobytes()).decode("ascii")
+    loud_speech_b64 = base64.b64encode(_make_speech_pcm(duration_ms=40, amplitude=4500)).decode("ascii")
+    silence_b64 = base64.b64encode(_make_silence_pcm(duration_ms=550)).decode("ascii")
+
+    with call_client.websocket_connect("/ws/exotel/media?sample-rate=8000") as ws:
+        ws.send_json({"event": "connected"})
+        ws.send_json({
+            "event": "start",
+            "stream_sid": "MZ_BARGE_01",
+            "start": {"stream_sid": "MZ_BARGE_01", "call_sid": "CA_BARGE_01"},
+        })
+
+        # Receive initial greeting media frame
+        ev0 = ws.receive_json()
+        assert ev0["event"] == "media"
+
+        # Wait past initial 220ms echo guard
+        time.sleep(0.26)
+
+        # Send 5 frames of 60Hz hum -> must NOT trigger clear / false interruption
+        for _ in range(5):
+            ws.send_json({"event": "media", "stream_sid": "MZ_BARGE_01", "media": {"payload": hum_b64}})
+
+        # Now send 4 consecutive loud vocal frames -> MUST trigger genuine barge-in 'clear'
+        for _ in range(4):
+            ws.send_json({"event": "media", "stream_sid": "MZ_BARGE_01", "media": {"payload": loud_speech_b64}})
+
+        seen_clear = False
+        for _ in range(30):
+            ev = ws.receive_json()
+            if ev.get("event") == "clear":
+                seen_clear = True
+                break
+        assert seen_clear is True
+
+        # Flush interrupting utterance cleanly and verify turn-1 response plays
+        ws.send_json({"event": "media", "stream_sid": "MZ_BARGE_01", "media": {"payload": silence_b64}})
+        got_turn = False
+        for _ in range(40):
+            ev = ws.receive_json()
+            if ev.get("event") == "mark" and ev.get("mark", {}).get("name") == "turn-1":
+                got_turn = True
+                break
+        assert got_turn is True
+        ws.send_json({"event": "stop", "stream_sid": "MZ_BARGE_01"})
+
+
+def test_exotel_short_burst_ignored_while_sustained_vocal_interrupts(call_client: TestClient, monkeypatch):
+    import time
+
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_API_KEY", None)
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_API_TOKEN", None)
+    monkeypatch.setattr(exotel_module.settings, "EXOTEL_WEBHOOK_TOKEN", None)
+
+    async def fake_synth_chunks(text, *, language="English", target_sample_rate=8000):
+        pcm = _make_speech_pcm(duration_ms=3000, sample_rate=target_sample_rate, amplitude=2500)
+        return [audio_svc.encode_pcm_base64(c) for c in audio_svc.chunk_pcm_for_exotel(pcm)]
+
+    monkeypatch.setattr(call_ws_module, "synthesize_exotel_chunks", fake_synth_chunks)
+
+    short_burst_b64 = base64.b64encode(_make_speech_pcm(duration_ms=20, amplitude=4500)).decode("ascii")
+    with call_client.websocket_connect("/ws/exotel/media?sample-rate=8000") as ws:
+        ws.send_json({"event": "connected"})
+        ws.send_json({
+            "event": "start",
+            "stream_sid": "MZ_SHORT_01",
+            "start": {"stream_sid": "MZ_SHORT_01", "call_sid": "CA_SHORT_01"},
+        })
+        ev0 = ws.receive_json()
+        assert ev0["event"] == "media"
+        time.sleep(0.28)
+        # 4 short 20ms frames (=80ms total) must NOT trigger barge-in cancel
+        for _ in range(4):
+            ws.send_json({"event": "media", "stream_sid": "MZ_SHORT_01", "media": {"payload": short_burst_b64}})
+        # Wait for greeting mark without seeing a premature 'clear'
+        saw_clear = False
+        saw_mark = False
+        for _ in range(40):
+            ev = ws.receive_json()
+            if ev.get("event") == "clear":
+                saw_clear = True
+            if ev.get("event") == "mark":
+                saw_mark = True
+                break
+        assert saw_clear is False
+        assert saw_mark is True
+        ws.send_json({"event": "stop", "stream_sid": "MZ_SHORT_01"})

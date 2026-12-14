@@ -1,7 +1,7 @@
 """Analytics endpoint schemas."""
 
-from typing import List, Literal
-from pydantic import BaseModel
+from typing import Dict, List, Literal
+from pydantic import BaseModel, Field
 
 
 class AnalyticsSummary(BaseModel):
@@ -34,6 +34,10 @@ class AnalyticsData(BaseModel):
     call_volume: List[CallVolumePoint]
     duration_trend: List[DurationTrendPoint]
     categories: List[CategoryBreakdown]
+    lead_status_breakdown: Dict[str, int] = Field(default_factory=dict)
+    plan_interest_breakdown: List[CategoryBreakdown] = Field(default_factory=list)
+    callbacks_pending: int = 0
+    demos_scheduled: int = 0
 
 
 class AnalyticsResponse(BaseModel):
