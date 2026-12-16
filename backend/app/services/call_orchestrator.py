@@ -145,8 +145,8 @@ async def stream_exotel_speech_pcm(
         pace=settings.TELEPHONY_TTS_PACE,
         temperature=settings.TELEPHONY_TTS_TEMPERATURE,
         pitch=settings.TELEPHONY_TTS_PITCH,
-        min_buffer_size=30,
-        max_chunk_length=110,
+        min_buffer_size=80,
+        max_chunk_length=250,
     ):
         if not audio_bytes:
             continue

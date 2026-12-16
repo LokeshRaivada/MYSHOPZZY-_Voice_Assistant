@@ -38,6 +38,14 @@ const LANGUAGE_LOCALE_BADGES = {
 };
 
 const VOICE_FRIENDLY_LABELS = {
+  pooja_te_conversation: 'Pooja · Female Telugu',
+  kavitha_te_conversation: 'Kavitha · Female Telugu',
+  ishita_enhi_customer: 'Ishita · Female English/Hindi',
+  simran_en_conversation: 'Simran · Female English',
+  simran_enhi_customer: 'Simran · Warm Customer Engagement',
+  kavya_hi_conversational: 'Kavya · Female Hindi',
+  simran_hi_sales: 'Simran · Female Hindi Sales',
+  ritu_hi_customer_warm: 'Ritu · Female Hindi Support',
   sunny_en_social: 'Sunny · Male Sales Conversational',
   sunny_enhi_customer: 'Sunny · Warm Customer Sales',
   shubh_enhi_companion: 'Shubh · Male Conversational',
@@ -101,7 +109,7 @@ export function VoiceVisualizer({
   errorMessage = '',
   ttsNotice = '',
   customerName = '',
-  activeSpeakerId = 'tarun_te_narration',
+  activeSpeakerId = 'pooja_te_conversation',
   clonedVoice = null,
   callDirection = 'inbound',
   onChangeCallDirection,
@@ -133,7 +141,7 @@ export function VoiceVisualizer({
 
   const activeVoiceLabel = clonedVoice?.voice_id
     ? `${clonedVoice.voice_name} (Cloned Voice)`
-    : VOICE_FRIENDLY_LABELS[activeSpeakerId] || 'Sunny · Male Sales Conversational';
+    : VOICE_FRIENDLY_LABELS[activeSpeakerId] || 'Pooja · Female Telugu';
 
   const localeBadge =
     LANGUAGE_LOCALE_BADGES[language] ||
@@ -370,7 +378,7 @@ export function VoiceVisualizer({
           </div>
 
           <div className="speaker-identity">
-            <h2 className="speaker-name">MyShopzzy AI</h2>
+            <h2 className="speaker-name">Pooja · MyShopzzy AI</h2>
             <p className="speaker-state-text">{aiCaption}</p>
           </div>
 

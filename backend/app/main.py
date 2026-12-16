@@ -41,6 +41,7 @@ async def lifespan(_app: FastAPI):
         try:
             from app.services.gemini_service import warm_gemini_llm_and_embeddings
             from app.services.sarvam_tts_service import (
+                clear_pregenerated_greeting_cache,
                 get_backchannel_pool_texts,
                 get_filler_pool_texts,
                 get_or_pregenerate_greeting_wav_chunks,
@@ -49,33 +50,38 @@ async def lifespan(_app: FastAPI):
             )
             from app.services.voice_orchestrator import build_initial_greeting
 
+            clear_pregenerated_greeting_cache()
             default_tenglish_greet = build_initial_greeting(language="Telugu", call_direction="inbound")
             warm_clips = [
                 (default_tenglish_greet, "Telugu"),
                 (build_initial_greeting(language="Telugu", call_direction="inbound", honorific="madam"), "Telugu"),
+                (build_initial_greeting(language="English", call_direction="inbound"), "English"),
+                (build_initial_greeting(language="Hindi", call_direction="inbound"), "Hindi"),
                 ("ఇప్పుడు ఒక two minutes మాట్లాడొచ్చా sir, free గా ఉన్నారా?", "Telugu"),
                 ("ఇప్పుడు ఒక two minutes మాట్లాడొచ్చా madam, free గా ఉన్నారా?", "Telugu"),
                 ("Can we talk for two minutes right now, sir, are you free?", "English"),
                 ("పర్లేదు sir, మేము shops కి సొంత online store చేసి ఇస్తాం. ఒక two minutes మాట్లాడొచ్చా?", "Telugu"),
-                ("థాంక్యూ sir. ఇంతకీ మీది ఏ business sir?", "Telugu"),
-                ("Thank you, sir. What kind of business do you run?", "English"),
-                ("పర్లేదు sir, ఎప్పుడు free గా ఉంటారు? అప్పుడే call చేస్తా.", "Telugu"),
-                ("మీకు ఇప్పటికే ఏమైనా website ఉందా sir?", "Telugu"),
-                ("ఏ platform లో ఉంది sir? Orders బాగా వస్తున్నాయా?", "Telugu"),
-                ("మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు sir, Instagram లోనా, WhatsApp లోనా?", "Telugu"),
-                ("మీరు ఏ time కి free గా ఉంటారు sir? అప్పుడు నేనే call చేసి demo చూపిస్తా.", "Telugu"),
-                ("Pro plan సంవత్సరానికి one thousand nine hundred ninety-nine rupees sir, అంటే నెలకి దాదాపు one sixty-seven rupees మాత్రమే.", "Telugu"),
+                ("థాంక్యూ. ఇంతకీ మీరు ఏ business చేస్తున్నారు?", "Telugu"),
+                ("Thank you. What kind of business do you run?", "English"),
+                ("పర్లేదు, ఎప్పుడు free గా ఉంటారు? అప్పుడే call చేస్తా.", "Telugu"),
+                ("మీకు ఇప్పటికే ఏమైనా website ఉందా?", "Telugu"),
+                ("ఏ platform లో ఉంది? Orders బాగా వస్తున్నాయా?", "Telugu"),
+                ("మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు, Instagram లోనా, WhatsApp లోనా?", "Telugu"),
+                ("మీరు ఏ time కి free గా ఉంటారు? అప్పుడు నేనే call చేసి demo చూపిస్తా.", "Telugu"),
+                ("Pro plan సంవత్సరానికి one thousand nine hundred ninety-nine rupees, అంటే నెలకి దాదాపు one sixty-seven మాత్రమే.", "Telugu"),
                 ("మీ పేరు ఏంటి sir?", "Telugu"),
             ]
-            # Deduplicated Telugu & English reaction, filler, and backchannel clips on Tarun voice
+            # Deduplicated Telugu, English & Hindi reaction, filler, and backchannel clips on active Pooja voice
             _warm_seen = set()
             filler_warm_specs = []
             for _txt, _lg in (
                 [(txt, "Telugu") for txt in get_filler_pool_texts(language="Telugu", honorific="sir")]
                 + [(txt, "Telugu") for txt in get_reaction_pool_texts(language="Telugu", honorific="sir")]
                 + [(txt, "Telugu") for txt in get_backchannel_pool_texts(language="Telugu")]
+                + [(txt, "English") for txt in get_filler_pool_texts(language="English", honorific="sir")]
                 + [(txt, "English") for txt in get_reaction_pool_texts(language="English", honorific="sir")]
                 + [(txt, "English") for txt in get_backchannel_pool_texts(language="English")]
+                + [(txt, "Hindi") for txt in get_filler_pool_texts(language="Hindi", honorific="sir")]
                 + [(txt, "Hindi") for txt in get_reaction_pool_texts(language="Hindi", honorific="sir")]
                 + [(txt, "Hindi") for txt in get_backchannel_pool_texts(language="Hindi")]
                 + [("Yes, sir.", "English"), ("Right, sir.", "English"), ("Got it, sir.", "English")]

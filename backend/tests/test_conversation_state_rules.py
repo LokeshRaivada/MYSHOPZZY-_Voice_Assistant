@@ -246,12 +246,12 @@ def test_scripted_conversations_a_to_e_and_stt_prep(tmp_path, monkeypatch):
                 turns.append(await _run_turn(db, query=msg, history=hist, call_memory=mem))
             _assert_voice_invariants(turns, caller_spoke_telugu=True)
             assert turns[3]["stage_label"] in {"GOAL_DISCOVER_CHANNELS", "GOAL_DISCOVER_PROBLEM"}
-            assert "dashboard" in turns[4]["reply"].lower()
+            assert "screen" in turns[4]["reply"].lower()
             assert "one thousand nine hundred ninety-nine" in turns[5]["reply"].lower()
             assert turns[7]["stage_label"] == "BUYING_SIGNAL_READY"
             assert "Setup, payment details" in turns[7]["reply"]
             assert turns[10]["stage_label"] == "DEMO_STEP_5_REPEAT_BOOKING"
-            assert "Lokesh గారు" in turns[10]["reply"] and "నేనే call చేసి demo చూపిస్తా" in turns[10]["reply"]
+            assert "Lokesh గారు" in turns[10]["reply"] and "setup, payment కోసం నేనే call చేసి help చేస్తా" in turns[10]["reply"]
             assert turns[11]["stage_label"] == "DEMO_STEP_6_END" and turns[11]["call_ended"] is True
             assert mem["call_state"]["demo_status"] == "booked"
             assert mem["call_state"]["plan_interest"] == "pro"
@@ -323,7 +323,7 @@ def test_scripted_conversations_a_to_e_and_stt_prep(tmp_path, monkeypatch):
             t1 = await _run_turn(db, query="Demo కి ఏమైనా charge ఉందా?", history=hist, call_memory=mem)
             _assert_voice_invariants([t1], caller_spoke_telugu=True)
             assert "free" in t1["reply"].lower()
-            assert "రోజు" in t1["reply"]
+            assert "time" in t1["reply"].lower() and "free గా ఉంటారు" in t1["reply"]
 
         asyncio.run(run_scenario_a())
         asyncio.run(run_scenario_b())
@@ -340,8 +340,7 @@ def test_scripted_conversations_a_to_e_and_stt_prep(tmp_path, monkeypatch):
         assert merged == "ఈ plan నాకు నచ్చింది"
 
         terms = stt_mod.collect_contextual_keyterms(None, limit=50)
-        for loc in ("Kukatpally", "Madhapur", "Vijayawada", "Guntur"):
-            assert loc in terms
+        assert terms == []
 
         prepped = tts_mod.prepare_for_speech("Advance plan ₹2,999 మరియు మైషాప్‌జీ", language="Telugu", for_tts=False)
         assert "2,999" not in prepped and "₹" not in prepped

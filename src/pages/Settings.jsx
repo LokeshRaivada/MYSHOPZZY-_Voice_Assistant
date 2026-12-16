@@ -447,7 +447,7 @@ export function Settings({
                 <label className="form-label" htmlFor="stt-select">
                   <span>Speech Recognition</span>
                   <span className="tabular-nums" style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
-                    {sttMeta ? `${sttMeta.model} · keyterm prompting` : 'saaras:v4'}
+                    {sttMeta ? `${sttMeta.model} · ${sttMeta.mode || 'codemix'} (no hints)` : 'saaras:v4'}
                   </span>
                 </label>
                 <select

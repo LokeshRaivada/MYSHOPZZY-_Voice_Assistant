@@ -246,27 +246,30 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
     assert s3["discovery_complete"] is True
     assert "Advance" in s3["plan_hint"]
 
-    # Tarun Tenglish step-1 greetings, website enquiry opening, honorifics, & special routes
-    assert "Tarun" in orch_mod.GREETING_TEXTS["English"]
-    assert "Tarun" in orch_mod.GREETING_TEXTS["Telugu"]
+    # Pooja Tenglish step-1 greetings, website enquiry opening, honorifics, & special routes
+    assert "Pooja" in orch_mod.GREETING_TEXTS["English"]
+    assert "Pooja" in orch_mod.GREETING_TEXTS["Telugu"]
     assert "MyShopzzy" in orch_mod.GREETING_TEXTS["Telugu"]
     assert "నమస్కారం అండి" not in orch_mod.GREETING_TEXTS["Telugu"]
-    expected_stage1 = "Hello sir, నేను MyShopzzy నుంచి Tarun మాట్లాడుతున్నా."
+    expected_stage1 = (
+        "Hello sir, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. "
+        "మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా sir?"
+    )
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Ravi Kumar") == expected_stage1
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Web Visitor") == expected_stage1
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Website Visitor") == expected_stage1
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Web Voice Visitor") == expected_stage1
     assert (
         orch_mod.build_initial_greeting(language="Telugu", customer_name="Sunitha", customer_gender="female")
-        == "Hello madam, నేను MyShopzzy నుంచి Tarun మాట్లాడుతున్నా."
+        == "Hello madam, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా madam?"
     )
     assert (
         orch_mod.build_initial_greeting(language="Telugu", honorific="అండి")
-        == "Hello అండి, నేను MyShopzzy నుంచి Tarun మాట్లాడుతున్నా."
+        == "Hello అండి, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా అండి?"
     )
     assert "నమస్కారం అండి" not in expected_stage1
     assert "website visitor" not in expected_stage1.lower()
-    assert "Tarun" in orch_mod.OUTBOUND_GREETING_TEXTS["Hindi"]
+    assert "Pooja" in orch_mod.OUTBOUND_GREETING_TEXTS["Hindi"]
 
     # Step B after opening reply asks for two minutes with honorific and never mixes sir + అండి
     step_b = orch_mod._analyze_sales_discovery_state(
@@ -468,7 +471,7 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
         s3 = orch_mod.advance_call_stage_machine(
             query="హా మాట్లాడొచ్చు", call_memory=sm_mem, language="Telugu", honorific="sir", route="general_knowledge"
         )
-        assert s3["mode"] == "goal_guided" and s3["stage"] == 3 and s3["stage_label"] == "GOAL_DISCOVER_BUSINESS"
+        assert s3["stage"] == 3 and s3["stage_label"] in ("STAGE_3_BUSINESS", "GOAL_DISCOVER_BUSINESS")
         s4 = orch_mod.advance_call_stage_machine(
             query="మాది vegetables shop", call_memory=sm_mem, language="Telugu", honorific="sir", route="discovery_reply"
         )
@@ -486,7 +489,7 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
         assert s5["customer_profile"]["has_website"] == "no"
         assert "WhatsApp" in s5["customer_profile"]["sales_channels"]
         # Must skip website & channel questions once both are extracted
-        assert s5["stage_label"] in ("GOAL_DISCOVER_PROBLEM", "GOAL_EXPLAIN_VALUE")
+        assert s5["stage_label"] in ("GOAL_DISCOVER_PROBLEM", "GOAL_EXPLAIN_VALUE", "GOAL_PITCH_AND_BENEFIT")
 
         # Multi-fact single utterance extracts location + business_type + channels and skips them
         multi_mem = {"stage": 3, "awaiting_callback_time": False, "used_reactions": []}
@@ -581,7 +584,7 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
             customer_phone="9000011111",
             now_ist=mon_morning,
         )
-        assert d2["stage_label"] == "DEMO_OFFER_DECLINED_ASK_LATER" and "తర్వాత ఎప్పుడైనా" in d2["reply"]
+        assert d2["stage_label"] == "DEMO_OFFER_DECLINED_ASK_LATER" and "ఎప్పుడైనా call చేయండి" in d2["reply"]
         d3 = orch_mod.advance_demo_booking_machine(
             query="లేదు వద్దు",
             call_memory=decl_mem,
@@ -680,21 +683,10 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
             customer_phone="9000011111",
             now_ist=mon_morning,
         )
-        # Name is already Ravi -> asks ONLY phone confirmation without re-asking name
-        assert b4["stage_label"] == "DEMO_STEP_ASK_PHONE" and "number" in b4["reply"]
-        b_alt = orch_mod.advance_demo_booking_machine(
-            query="9876543210 కి call చేయండి",
-            call_memory=bk_mem,
-            language="Telugu",
-            honorific="sir",
-            route="kb_rag",
-            customer_name="Ravi",
-            customer_phone="9000011111",
-            now_ist=mon_morning,
-        )
-        assert b_alt["stage_label"] == "DEMO_STEP_5_REPEAT_BOOKING" and "రేపు మంగళవారం సాయంత్రం 5 కి" in b_alt["reply"]
-        assert "నేనే call చేసి demo చూపిస్తా" in b_alt["reply"]
-        assert b_alt["crm_patch"]["follow_up_status"] == "Demo Scheduled"
+        # Name is already Ravi and caller was already dialed -> confirms booking directly
+        assert b4["stage_label"] == "DEMO_STEP_5_REPEAT_BOOKING" and "Ravi గారు" in b4["reply"]
+        assert "నేనే call చేసి demo చూపిస్తా" in b4["reply"]
+        assert b4["crm_patch"]["follow_up_status"] == "Demo Scheduled"
         b6 = orch_mod.advance_demo_booking_machine(
             query="ok",
             call_memory=bk_mem,

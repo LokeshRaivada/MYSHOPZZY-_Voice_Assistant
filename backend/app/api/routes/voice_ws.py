@@ -61,10 +61,11 @@ from app.services.sarvam_stt_service import (
     SarvamSttError,
     SarvamStreamingSttSession,
     _normalize_sarvam_lang,
-    collect_contextual_keyterms,
     detect_ambiguous_customer_name,
+    detect_stt_hallucination,
     get_sarvam_stt_status,
     merge_stt_fragments,
+    save_debug_stt_turn,
     transcribe_sarvam_audio,
     transcribe_sarvam_pcm,
     warm_stt_client,
@@ -87,9 +88,11 @@ from app.services.sarvam_tts_service import (
     resolve_active_cloned_voice,
     resolve_configured_speech_pace,
     resolve_sarvam_speaker,
+    schedule_tts_stt_audit,
     stream_sarvam_tts_websocket,
     synthesize_preferred_speech,
     synthesize_sarvam_tts,
+    trim_pcm_silence,
 )
 from app.services.telephony.call_audio_service import pcm_to_wav_bytes
 from app.services.settings_service import SettingsService
@@ -159,6 +162,7 @@ async def _run_rag_turn_and_persist(
     customer_id: Optional[uuid.UUID] = None,
     customer_record: Optional[Any] = None,
     detected_code: Optional[str] = None,
+    call_memory: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Persist user query, fetch memory + RAG + LLM response, and persist AI reply."""
     resolved_user_lang = resolve_effective_language(
@@ -199,6 +203,7 @@ async def _run_rag_turn_and_persist(
         detected_code=detected_code,
         channel="web",
         identity_verified=(customer_id is not None),
+        call_memory=call_memory,
     )
 
     conv_service.add_message(
@@ -397,7 +402,7 @@ async def transcribe_audio_endpoint(
     language: str = Form("Auto"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Validate and transcribe uploaded audio via Sarvam Saaras v4 with keyterm prompting."""
+    """Validate and transcribe uploaded audio via plain Sarvam Saaras v4 (no prompts or keyterms)."""
     try:
         validated_lang = validate_language(language, allow_auto=True)
         audio_bytes = await audio.read()
@@ -739,6 +744,7 @@ async def _execute_non_streaming_query(
             active_language=resolved_language,
             customer_id=customer_scope_id,
             detected_code=detected_code,
+            call_memory=call_memory,
         )
     except VoiceOrchestratorError as exc:
         recoverable = exc.code in _RECOVERABLE_LLM_ERROR_CODES
@@ -978,11 +984,12 @@ async def _execute_streaming_query(
                     language=seg_lang,
                     voice_id=turn_voice_hint,
                     model=unified_cfg.model,
-                    output_audio_codec="mp3",
+                    output_audio_codec="wav",
                     sample_rate=unified_cfg.sample_rate,
                     pace=unified_cfg.pace,
                     temperature=unified_cfg.temperature,
                     pitch=unified_cfg.pitch,
+                    enable_preprocessing=False,
                 )
 
         def _spawn_synth_task(seg_text: str, seg_lang: str) -> asyncio.Task:
@@ -991,22 +998,38 @@ async def _execute_streaming_query(
             t.add_done_callback(synth_tasks.discard)
             return t
 
+        spoken_segments: List[str] = []
+
+        def _record_spoken_segment(seg_text: str) -> None:
+            clean_seg = (seg_text or "").strip()
+            if not clean_seg:
+                return
+            spoken_segments.append(clean_seg)
+            if turn_playback_registry is not None and utterance_id in turn_playback_registry:
+                turn_playback_registry[utterance_id]["sent_segments"].append(clean_seg)
+
         async def _ws_seg_iter(seg_lang: str) -> AsyncIterator[str]:
             while True:
                 raw_seg = await ws_seg_queue.get()
                 if raw_seg is None:
                     return
-                if turn_playback_registry is not None and utterance_id in turn_playback_registry:
-                    turn_playback_registry[utterance_id]["sent_segments"].append(raw_seg)
                 spoken = normalize_text_for_telephone_speech(raw_seg, language=seg_lang) or raw_seg
                 if spoken.strip():
-                    yield spoken.strip()
+                    clean_spoken = spoken.strip()
+                    logger.info(
+                        "VOICE_TTS_SPLIT path=ws_stream utt=%s chars=%d text=%r",
+                        utterance_id,
+                        len(clean_spoken),
+                        clean_spoken,
+                    )
+                    yield clean_spoken
 
         async def _ws_bulbul_consumer(seg_lang: str) -> None:
             nonlocal ws_fallback_needed
             pcm_buf = bytearray()
+            full_ws_pcm = bytearray()
             sample_rate = 22050
-            min_wav_pcm_bytes = 1100  # ~25ms at 22050Hz 16-bit mono for minimal first-audio latency
+            min_wav_pcm_bytes = 22050  # ~500ms at 22050Hz 16-bit mono so audio joins stay smooth and gapless
             chunk_idx = 0
             ws_t0 = time.perf_counter()
             turn_voice_hint = _speaker_for_turn(seg_lang)
@@ -1017,7 +1040,13 @@ async def _execute_streaming_query(
                 nonlocal chunk_idx, emitted_seg_cursor
                 if is_cancelled() or not pcm_data:
                     return
-                wav_bytes = pcm_to_wav_bytes(pcm_data, sample_rate=sample_rate)
+                trimmed_pcm = trim_pcm_silence(
+                    pcm_data,
+                    sample_rate=sample_rate,
+                    max_head_ms=35,
+                    max_tail_ms=45,
+                )
+                wav_bytes = pcm_to_wav_bytes(trimmed_pcm or pcm_data, sample_rate=sample_rate)
                 if tts_stats["first_audio_chunk_ms"] is None:
                     tts_stats["first_audio_chunk_ms"] = round(
                         (time.perf_counter() - turn_started_at) * 1000.0, 1
@@ -1075,8 +1104,8 @@ async def _execute_streaming_query(
                     pace=bulbul_pace,
                     temperature=settings.TELEPHONY_TTS_TEMPERATURE,
                     pitch=settings.TELEPHONY_TTS_PITCH,
-                    min_buffer_size=30,
-                    max_chunk_length=80,
+                    min_buffer_size=80,
+                    max_chunk_length=250,
                 ):
                     used_speaker = sp
                     if is_cancelled():
@@ -1087,6 +1116,7 @@ async def _execute_streaming_query(
                     if usable <= 0:
                         continue
                     pcm_buf.extend(audio_bytes[:usable])
+                    full_ws_pcm.extend(audio_bytes[:usable])
                     if len(pcm_buf) >= min_wav_pcm_bytes:
                         await _emit_pcm_wav(bytes(pcm_buf))
                         pcm_buf.clear()
@@ -1094,6 +1124,18 @@ async def _execute_streaming_query(
                 if pcm_buf and not is_cancelled():
                     await _emit_pcm_wav(bytes(pcm_buf))
                     pcm_buf.clear()
+                if full_ws_pcm and not is_cancelled() and turn_playback_registry is not None and utterance_id in turn_playback_registry:
+                    ws_spoken_expected = " ".join(
+                        str(s) for s in (turn_playback_registry[utterance_id].get("sent_segments") or []) if s
+                    ).strip()
+                    if ws_spoken_expected:
+                        schedule_tts_stt_audit(
+                            pcm_to_wav_bytes(bytes(full_ws_pcm), sample_rate=sample_rate),
+                            ws_spoken_expected,
+                            language=seg_lang,
+                            media_type="audio/wav",
+                            source="ws_stream",
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1177,7 +1219,7 @@ async def _execute_streaming_query(
 
         async def _filler_watchdog() -> None:
             try:
-                await asyncio.sleep(0.80)
+                await asyncio.sleep(3.0)
                 last_f_turn = int((call_memory or {}).get("last_filler_turn", -3))
                 if (
                     is_cancelled()
@@ -1226,6 +1268,16 @@ async def _execute_streaming_query(
                     uf = call_memory.setdefault("used_fillers", [])
                     if f_text not in uf:
                         uf.append(f_text)
+                _record_spoken_segment(f_text)
+                await safe_send(
+                    {
+                        "type": "ai_text_delta",
+                        "conversation_id": str(conversation_id),
+                        "utterance_id": utterance_id,
+                        "turn_seq": turn_seq,
+                        "delta": f_text,
+                    }
+                )
                 for f_idx, f_wav in enumerate(f_chunks):
                     if is_cancelled() or tts_stats["first_audio_chunk_ms"] is not None:
                         break
@@ -1357,6 +1409,7 @@ async def _execute_streaming_query(
                     and not ev.get("is_cached_faq")
                     and int(ev.get("call_stage", 6)) >= 3
                     and ev.get("intent_route") not in {"polite_decline", "polite_busy", "greeting"}
+                    and not str(ev.get("stage_label") or "").startswith(("ANNOYED_", "LINE_CHECK_", "BUYING_SIGNAL", "DEMO_"))
                     and os.getenv("PYTEST_CURRENT_TEST") is None
                     and tts_stats["first_audio_chunk_ms"] is None
                 ):
@@ -1389,8 +1442,16 @@ async def _execute_streaming_query(
                                 ur = call_memory.setdefault("used_reactions", [])
                                 if react_text not in ur:
                                     ur.append(react_text)
-                            if turn_playback_registry is not None and utterance_id in turn_playback_registry:
-                                turn_playback_registry[utterance_id]["sent_segments"].append(react_text)
+                            _record_spoken_segment(react_text)
+                            await safe_send(
+                                {
+                                    "type": "ai_text_delta",
+                                    "conversation_id": str(conversation_id),
+                                    "utterance_id": utterance_id,
+                                    "turn_seq": turn_seq,
+                                    "delta": react_text,
+                                }
+                            )
                             for r_idx, r_wav in enumerate(r_chunks):
                                 tts_stats["pcm_bytes_total"] += max(0, len(r_wav) - 44)
                                 tts_stats["chunk_count"] += 1
@@ -1417,15 +1478,17 @@ async def _execute_streaming_query(
                                 )
             elif ev_type == "delta":
                 delta_text = ev["text"]
-                await safe_send(
-                    {
-                        "type": "ai_text_delta",
-                        "conversation_id": str(conversation_id),
-                        "utterance_id": utterance_id,
-                        "turn_seq": turn_seq,
-                        "delta": delta_text,
-                    }
-                )
+                if not use_server_sarvam:
+                    _record_spoken_segment(delta_text)
+                    await safe_send(
+                        {
+                            "type": "ai_text_delta",
+                            "conversation_id": str(conversation_id),
+                            "utterance_id": utterance_id,
+                            "turn_seq": turn_seq,
+                            "delta": delta_text,
+                        }
+                    )
                 if next_chunk_idx == 0 and ev.get("cached_faq") and use_server_sarvam and not effective_clone_id and not tts_stats["failed"]:
                     s_chunks, s_cfg = get_cached_static_reply_wav_chunks(
                         delta_text,
@@ -1443,6 +1506,16 @@ async def _execute_streaming_query(
                         tts_stats["actual_provider"] = "sarvam"
                         tts_stats["actual_voice_id"] = s_cfg.speaker
                         tts_stats["total_tts_ms"] = tts_stats["first_audio_chunk_ms"]
+                        _record_spoken_segment(delta_text)
+                        await safe_send(
+                            {
+                                "type": "ai_text_delta",
+                                "conversation_id": str(conversation_id),
+                                "utterance_id": utterance_id,
+                                "turn_seq": turn_seq,
+                                "delta": delta_text,
+                            }
+                        )
                         for s_idx, wav_b in enumerate(s_chunks):
                             tts_stats["pcm_bytes_total"] += max(0, len(wav_b) - 44)
                             tts_stats["chunk_count"] += 1
@@ -1483,7 +1556,17 @@ async def _execute_streaming_query(
                                 seg = strip_leading_reaction(seg)
                             elif _REACTION_EXTRACT_RE.match(seg):
                                 tts_stats["first_seg_has_reaction"] = True
-                        if seg and (tts_stats["pcm_bytes_total"] / 44100.0) < 13.5:
+                        if seg and (tts_stats["pcm_bytes_total"] / 44100.0) < 18.0:
+                            _record_spoken_segment(seg)
+                            await safe_send(
+                                {
+                                    "type": "ai_text_delta",
+                                    "conversation_id": str(conversation_id),
+                                    "utterance_id": utterance_id,
+                                    "turn_seq": turn_seq,
+                                    "delta": (" " + seg) if len(spoken_segments) > 1 else seg,
+                                }
+                            )
                             await ws_seg_queue.put(seg)
                             next_chunk_idx += 1
                 elif use_server_sarvam and not use_ws_bulbul_stream and not tts_stats["failed"] and not static_cached_streamed:
@@ -1502,9 +1585,30 @@ async def _execute_streaming_query(
                             elif _REACTION_EXTRACT_RE.match(seg):
                                 tts_stats["first_seg_has_reaction"] = True
                         if seg:
+                            _record_spoken_segment(seg)
+                            await safe_send(
+                                {
+                                    "type": "ai_text_delta",
+                                    "conversation_id": str(conversation_id),
+                                    "utterance_id": utterance_id,
+                                    "turn_seq": turn_seq,
+                                    "delta": (" " + seg) if len(spoken_segments) > 1 else seg,
+                                }
+                            )
                             synth_task = _spawn_synth_task(seg, resolved_lang_holder[0])
                             await tts_queue.put((next_chunk_idx, seg, synth_task))
                             next_chunk_idx += 1
+                elif use_server_sarvam and (tts_stats["failed"] or ws_fallback_needed) and not static_cached_streamed:
+                    _record_spoken_segment(delta_text)
+                    await safe_send(
+                        {
+                            "type": "ai_text_delta",
+                            "conversation_id": str(conversation_id),
+                            "utterance_id": utterance_id,
+                            "turn_seq": turn_seq,
+                            "delta": delta_text,
+                        }
+                    )
             elif ev_type == "complete":
                 final_result = ev
                 break
@@ -1512,18 +1616,59 @@ async def _execute_streaming_query(
         if is_cancelled() or final_result is None:
             return None
 
-        if (tts_stats["filler_used"] or tts_stats.get("reaction_prefix")) and final_result.get("text"):
-            cleaned_body = strip_leading_reaction(final_result["text"])
-            cleaned_body = remove_repeated_turn_phrases(
-                cleaned_body,
-                call_memory,
-                filler_played=True,
-                allow_closing=bool(final_result.get("allow_closing_question")),
-                preserve_suffix=final_result.get("early_return_question"),
-            )
-            rx_pref = tts_stats.get("reaction_prefix") or ""
-            final_result["text"] = f"{rx_pref} {cleaned_body}".strip() if (rx_pref and cleaned_body) else (rx_pref or cleaned_body)
-            final_result["reply_words"] = len((final_result["text"] or "").split())
+        if filler_task is not None and not filler_task.done():
+            filler_task.cancel()
+
+        # Flush any trailing sentence to TTS queue BEFORE finalizing canonical_spoken == history == UI transcript
+        if use_ws_bulbul_stream:
+            tail_seg, _ = extract_ready_tts_segment(sentence_buf, flush=True)
+            if tail_seg and not ws_fallback_needed:
+                if next_chunk_idx == 0:
+                    if tts_stats["filler_used"] or tts_stats.get("reaction_prefix"):
+                        tail_seg = strip_leading_reaction(tail_seg)
+                    elif _REACTION_EXTRACT_RE.match(tail_seg):
+                        tts_stats["first_seg_has_reaction"] = True
+                if tail_seg and (tts_stats["pcm_bytes_total"] / 44100.0) < 18.0:
+                    _record_spoken_segment(tail_seg)
+                    await safe_send(
+                        {
+                            "type": "ai_text_delta",
+                            "conversation_id": str(conversation_id),
+                            "utterance_id": utterance_id,
+                            "turn_seq": turn_seq,
+                            "delta": (" " + tail_seg) if len(spoken_segments) > 1 else tail_seg,
+                        }
+                    )
+                    await ws_seg_queue.put(tail_seg)
+                    next_chunk_idx += 1
+            await ws_seg_queue.put(None)
+        elif use_server_sarvam and not tts_stats["failed"] and not static_cached_streamed:
+            tail_seg, _ = extract_ready_tts_segment(sentence_buf, flush=True)
+            if tail_seg:
+                if next_chunk_idx == 0 and (tts_stats["filler_used"] or tts_stats.get("reaction_prefix")):
+                    tail_seg = strip_leading_reaction(tail_seg)
+                if tail_seg:
+                    _record_spoken_segment(tail_seg)
+                    await safe_send(
+                        {
+                            "type": "ai_text_delta",
+                            "conversation_id": str(conversation_id),
+                            "utterance_id": utterance_id,
+                            "turn_seq": turn_seq,
+                            "delta": (" " + tail_seg) if len(spoken_segments) > 1 else tail_seg,
+                        }
+                    )
+                    synth_task = _spawn_synth_task(tail_seg, resolved_lang_holder[0])
+                    await tts_queue.put((next_chunk_idx, tail_seg, synth_task))
+                    next_chunk_idx += 1
+            await tts_queue.put(None)
+        elif use_server_sarvam and not static_cached_streamed:
+            await tts_queue.put(None)
+
+        canonical_spoken = " ".join(s for s in spoken_segments if s).strip()
+        if canonical_spoken:
+            final_result["text"] = canonical_spoken
+            final_result["reply_words"] = len(canonical_spoken.split())
 
         if turn_playback_registry is not None and utterance_id in turn_playback_registry:
             turn_playback_registry[utterance_id]["full_text"] = final_result.get("text") or ""
@@ -1541,17 +1686,6 @@ async def _execute_streaming_query(
             turn_playback_registry[utterance_id]["crm_patch"] = final_result.get("crm_patch")
 
         if use_ws_bulbul_stream:
-            tail_seg, _ = extract_ready_tts_segment(sentence_buf, flush=True)
-            if tail_seg and not ws_fallback_needed:
-                if next_chunk_idx == 0:
-                    if tts_stats["filler_used"] or tts_stats.get("reaction_prefix"):
-                        tail_seg = strip_leading_reaction(tail_seg)
-                    elif _REACTION_EXTRACT_RE.match(tail_seg):
-                        tts_stats["first_seg_has_reaction"] = True
-                if tail_seg and (tts_stats["pcm_bytes_total"] / 44100.0) < 13.5:
-                    await ws_seg_queue.put(tail_seg)
-                    next_chunk_idx += 1
-            await ws_seg_queue.put(None)
             if ws_tts_task is not None:
                 await ws_tts_task
                 ws_tts_task = None
@@ -1600,13 +1734,6 @@ async def _execute_streaming_query(
                             "fallback_provider": "browser",
                         }
                     )
-        elif use_server_sarvam and not tts_stats["failed"]:
-            tail_seg, _ = extract_ready_tts_segment(sentence_buf, flush=True)
-            if tail_seg:
-                synth_task = _spawn_synth_task(tail_seg, resolved_lang_holder[0])
-                await tts_queue.put((next_chunk_idx, tail_seg, synth_task))
-                next_chunk_idx += 1
-            await tts_queue.put(None)
 
         if tts_worker_task is not None:
             await tts_worker_task
@@ -2194,6 +2321,11 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
             or SessionLocal is None
         ):
             return
+        spec_last_q = ((call_memory.get("call_state") or {}).get("last_question_asked")) if call_memory else None
+        spec_halluc, _ = detect_stt_hallucination(clean_p, last_question_asked=spec_last_q)
+        if spec_halluc:
+            _cancel_speculative_pregen()
+            return
         _cancel_speculative_pregen()
         spec_pregen_text = clean_p
         spec_call_mem = copy.deepcopy(call_memory)
@@ -2292,10 +2424,8 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
         async def _open_live_browser_stt() -> None:
             nonlocal live_stt_sess, live_stt_failed
             try:
-                terms = collect_contextual_keyterms(db)
                 sess = SarvamStreamingSttSession(
                     language=language_mode,
-                    keyterms=terms,
                     sample_rate=sample_rate,
                     input_audio_codec="pcm_s16le",
                     high_vad_sensitivity=True,
@@ -2701,9 +2831,15 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                         )
                         pcm_buf = bytearray()
                         sr = 22050
-                        min_wav_pcm = 3600
+                        min_wav_pcm = 22050
 
                         async def _greet_seg_iter() -> AsyncIterator[str]:
+                            logger.info(
+                                "VOICE_TTS_SPLIT path=greeting utt=%s chars=%d text=%r",
+                                utt_id,
+                                len(spoken),
+                                spoken,
+                            )
                             yield spoken
 
                         try:
@@ -2717,8 +2853,8 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                                 pace=bulbul_pace,
                                 temperature=settings.TELEPHONY_TTS_TEMPERATURE,
                                 pitch=settings.TELEPHONY_TTS_PITCH,
-                                min_buffer_size=30,
-                                max_chunk_length=120,
+                                min_buffer_size=80,
+                                max_chunk_length=250,
                             ):
                                 if _is_cancelled():
                                     return
@@ -2731,7 +2867,13 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                                     continue
                                 pcm_buf.extend(pcm_bytes[:usable])
                                 if len(pcm_buf) >= min_wav_pcm:
-                                    wav_bytes = pcm_to_wav_bytes(bytes(pcm_buf), sample_rate=sr)
+                                    trimmed_g = trim_pcm_silence(
+                                        bytes(pcm_buf),
+                                        sample_rate=sr,
+                                        max_head_ms=35,
+                                        max_tail_ms=45,
+                                    )
+                                    wav_bytes = pcm_to_wav_bytes(trimmed_g or bytes(pcm_buf), sample_rate=sr)
                                     pcm_buf.clear()
                                     tts_ms = round((time.perf_counter() - ws_t0) * 1000.0, 1)
                                     if first_chunk_ms is None:
@@ -2942,8 +3084,6 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                 await asyncio.sleep(0.08)
                 try:
                     warm_stt_client()
-                    with SessionLocal() as warm_db:
-                        collect_contextual_keyterms(warm_db)
                 except Exception:
                     pass
 
@@ -2960,6 +3100,7 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
             utt_id: str,
             seq: int,
             raw_audio: Optional[bytes] = None,
+            debug_raw_audio: Optional[bytes] = None,
             audio_mime: str = "audio/webm",
             audio_sample_rate: int = 16000,
             pre_transcribed: Optional[Dict[str, Any]] = None,
@@ -2994,6 +3135,15 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                     detected_code = stt_result["detected_language"]
                     stt_ms = stt_result.get("stt_ms")
                     last_resolved_language = resolved_lang
+                    logger.info(
+                        "LIVE_STT_TURN_AUDIT conv_id=%s turn=%s path=%s request_config=%s raw_transcript=%r processed_text=%r",
+                        conversation.id,
+                        seq,
+                        stt_result.get("path", "ws_stream"),
+                        json.dumps(stt_result.get("request_config") or {}, ensure_ascii=False),
+                        stt_result.get("raw_transcript"),
+                        user_text,
+                    )
 
                     await safe_send(
                         {
@@ -3044,6 +3194,14 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                                 stt_result = {
                                     "text": clean_pcm_text,
                                     "raw_transcript": clean_pcm_text,
+                                    "path": "rest_pcm",
+                                    "request_config": {
+                                        "model": settings.SARVAM_STT_MODEL,
+                                        "mode": settings.SARVAM_STT_MODE,
+                                        "language": requested_lang,
+                                        "sample_rate": audio_sample_rate,
+                                        "input_audio_codec": "wav",
+                                    },
                                     "ambiguous_entity": detect_ambiguous_customer_name(
                                         clean_pcm_text,
                                         stt_db,
@@ -3100,6 +3258,15 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                     detected_code = stt_result["detected_language"]
                     stt_ms = stt_result.get("stt_ms")
                     last_resolved_language = resolved_lang
+                    logger.info(
+                        "LIVE_STT_TURN_AUDIT conv_id=%s turn=%s path=%s request_config=%s raw_transcript=%r processed_text=%r",
+                        conversation.id,
+                        seq,
+                        stt_result.get("path", "rest"),
+                        json.dumps(stt_result.get("request_config") or {}, ensure_ascii=False),
+                        stt_result.get("raw_transcript"),
+                        user_text,
+                    )
 
                     await safe_send(
                         {
@@ -3125,28 +3292,100 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                 if _is_cancelled():
                     return
 
-                nonlocal language_mode
-                explicit_switch = detect_language_switch(user_text)
-                if explicit_switch in SUPPORTED_LANGUAGES:
-                    language_mode = explicit_switch
-                    resolved_lang = explicit_switch
-                    last_resolved_language = explicit_switch
-                    try:
-                        with SessionLocal() as lang_db:
-                            ConversationService(lang_db).update_conversation(
-                                conversation.id,
-                                ConversationUpdate(language=explicit_switch),
-                            )
-                    except Exception:
-                        pass
-                else:
-                    turn_lang_info = analyze_multilingual_turn(
-                        user_text,
-                        requested_language=requested_lang,
-                        detected_code=detected_code,
-                        fallback_language=fallback_lang,
+                stt_dur_s = (
+                    stt_result.get("duration_seconds")
+                    if (pre_transcribed is not None or raw_audio is not None)
+                    else None
+                )
+                last_q_now = ((call_memory.get("call_state") or {}).get("last_question_asked")) if call_memory else None
+                low_conf, low_conf_reason = detect_stt_hallucination(
+                    user_text,
+                    last_question_asked=last_q_now,
+                    duration_seconds=stt_dur_s,
+                )
+                if low_conf:
+                    logger.warning(
+                        "STT_HALLUCINATION_BLOCKED conv_id=%s turn=%s reason=%s raw_transcript=%r",
+                        conversation.id,
+                        seq,
+                        low_conf_reason,
+                        stt_result.get("raw_transcript", user_text),
                     )
-                    resolved_lang = turn_lang_info["response_language"]
+                    resolved_lang = fallback_lang or last_resolved_language
+                    last_resolved_language = resolved_lang
+                if call_memory is not None:
+                    call_memory["last_stt_low_confidence"] = bool(low_conf)
+                    call_memory["last_stt_low_confidence_reason"] = low_conf_reason
+                    call_memory["last_stt_duration_seconds"] = stt_dur_s
+                audio_to_save = debug_raw_audio if debug_raw_audio is not None else raw_audio
+                if audio_to_save:
+                    save_debug_stt_turn(
+                        conversation.id,
+                        seq,
+                        audio_to_save,
+                        audio_mime=audio_mime,
+                        sample_rate=audio_sample_rate,
+                        transcript=user_text,
+                        stt_config=(
+                            stt_result.get("request_config")
+                            or {
+                                "model": settings.SARVAM_STT_MODEL,
+                                "mode": settings.SARVAM_STT_MODE,
+                                "language": requested_lang,
+                            }
+                        ),
+                        low_confidence=low_conf,
+                        low_confidence_reason=low_conf_reason,
+                    )
+
+                nonlocal language_mode
+                if not low_conf:
+                    explicit_switch = detect_language_switch(user_text)
+                    if explicit_switch in SUPPORTED_LANGUAGES:
+                        language_mode = explicit_switch
+                        resolved_lang = explicit_switch
+                        last_resolved_language = explicit_switch
+                        if call_memory is not None and isinstance(call_memory.get("call_state"), dict):
+                            call_memory["call_state"]["call_language"] = explicit_switch
+                        try:
+                            with SessionLocal() as lang_db:
+                                ConversationService(lang_db).update_conversation(
+                                    conversation.id,
+                                    ConversationUpdate(language=explicit_switch),
+                                )
+                        except Exception:
+                            pass
+                    else:
+                        turn_lang_info = analyze_multilingual_turn(
+                            user_text,
+                            requested_language=requested_lang,
+                            detected_code=detected_code,
+                            fallback_language=fallback_lang,
+                        )
+                        resolved_lang = turn_lang_info["response_language"]
+                        anchored_ws = (
+                            ((call_memory or {}).get("call_state") or {}).get("call_language")
+                            or last_resolved_language
+                            or fallback_lang
+                        )
+                        if (
+                            anchored_ws == "Telugu"
+                            and resolved_lang == "English"
+                            and not str(turn_lang_info.get("code_mix_style") or "").startswith("switched_")
+                        ):
+                            _u_low = (user_text or "").lower()
+                            _has_te = bool(re.search(r"[\u0C00-\u0C7F]", user_text or ""))
+                            _kb_kw = any(
+                                k in _u_low
+                                for k in (
+                                    "thank", "pro", "advance", "international", "plan", "plans", "fans",
+                                    "difference", "diff", "demo", "arrange", "price", "cost", "feature",
+                                    "commission", "delivery", "shiprocket", "website", "billing", "pos",
+                                    "okay", "ok", "yes", "sure", "tomorrow", "today", "business",
+                                )
+                            )
+                            if _has_te or _kb_kw or len((user_text or "").split()) <= 5:
+                                resolved_lang = "Telugu"
 
                 if use_stream:
                     updated_lang = await _execute_streaming_query(
@@ -3594,13 +3833,18 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                                 )
                             flush_to = 0.35 if captured_partials else 0.85
                             ws_text, ws_code = await live_stt_sess.flush_and_collect(timeout_seconds=flush_to)
+                            ws_raw_list = list(getattr(live_stt_sess, "_raw_transcripts", []) or [])
+                            raw_ws_joined = " | ".join(ws_raw_list) if ws_raw_list else (ws_text or "")
+                            ws_req_cfg = dict(getattr(live_stt_sess, "request_config", {}) or {})
                             clean_ws_text = _merge_stt_fragments([*captured_partials, ws_text or ""])
                             if clean_ws_text:
                                 stt_elapsed = round((time.perf_counter() - stt_end_t0) * 1000.0, 2)
                                 r_lang, r_code = _normalize_sarvam_lang(ws_code, last_resolved_language, clean_ws_text)
                                 pre_transcribed = {
                                     "text": clean_ws_text,
-                                    "raw_transcript": clean_ws_text,
+                                    "raw_transcript": raw_ws_joined or clean_ws_text,
+                                    "path": "ws_stream",
+                                    "request_config": ws_req_cfg,
                                     "ambiguous_entity": detect_ambiguous_customer_name(
                                         clean_ws_text,
                                         db,
@@ -3621,7 +3865,9 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                                 r_lang, r_code = _normalize_sarvam_lang(None, last_resolved_language, clean_ws_text)
                                 pre_transcribed = {
                                     "text": clean_ws_text,
-                                    "raw_transcript": clean_ws_text,
+                                    "raw_transcript": " | ".join(captured_partials),
+                                    "path": "ws_stream_partials",
+                                    "request_config": dict(getattr(live_stt_sess, "request_config", {}) or {}),
                                     "ambiguous_entity": detect_ambiguous_customer_name(
                                         clean_ws_text,
                                         db,
@@ -3682,7 +3928,17 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                 if spec_pregen_text and pre_transcribed is not None:
                     final_norm = " ".join((pre_transcribed.get("text") or "").strip().split()).lower()
                     spec_norm = spec_pregen_text.lower()
-                    if final_norm and (final_norm == spec_norm or (final_norm.startswith(spec_norm) and len(final_norm.split()) <= len(spec_norm.split()) + 1)):
+                    spec_last_q = ((call_memory.get("call_state") or {}).get("last_question_asked")) if call_memory else None
+                    final_halluc, _ = detect_stt_hallucination(
+                        pre_transcribed.get("text") or "",
+                        last_question_asked=spec_last_q,
+                        duration_seconds=pre_transcribed.get("duration_seconds"),
+                    )
+                    if (
+                        not final_halluc
+                        and final_norm
+                        and (final_norm == spec_norm or (final_norm.startswith(spec_norm) and len(final_norm.split()) <= len(spec_norm.split()) + 1))
+                    ):
                         if spec_pregen_task is not None and not spec_pregen_task.done():
                             try:
                                 await asyncio.wait_for(asyncio.shield(spec_pregen_task), timeout=0.45)
@@ -3699,6 +3955,7 @@ async def voice_websocket_endpoint(websocket: WebSocket) -> None:
                         utt_id=req_utt_id,
                         seq=turn_seq,
                         raw_audio=None if pre_transcribed is not None else raw_audio,
+                        debug_raw_audio=raw_audio,
                         audio_mime=end_mime,
                         audio_sample_rate=end_sr,
                         pre_transcribed=pre_transcribed,

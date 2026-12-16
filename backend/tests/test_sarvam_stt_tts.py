@@ -63,23 +63,37 @@ def sarvam_client():
     engine.dispose()
 
 
-def test_contextual_keyterms_and_ambiguous_customer_detection(sarvam_client):
+def test_contextual_keyterms_and_ambiguous_customer_detection(sarvam_client, tmp_path, monkeypatch):
     _client, SessionFactory = sarvam_client
     with SessionFactory() as db:
         db.add(Customer(name="Raivada Lokesh", customer_type="Returning Customer"))
         db.add(Customer(name="Venkatesh Naidu", customer_type="New Customer"))
         db.commit()
 
+        # Product, plan, DB, and place keyterms are intentionally stripped to avoid STT hallucinations
         keyterms = stt_mod.collect_contextual_keyterms(db)
-        assert "Raivada Lokesh" in keyterms
-        assert "Venkatesh Naidu" in keyterms
-        assert "MyShopzzy" in keyterms
-        assert "Shiprocket" in keyterms
-        assert len(keyterms) <= 50
+        assert stt_mod.DEFAULT_DOMAIN_KEYTERMS == []
+        assert keyterms == []
 
         # Fuzzy customer name confirmation banner is disabled
         hint = stt_mod.detect_ambiguous_customer_name("Please pull details for Lokeshe", db)
         assert hint is None
+
+        # Debug audio saver writes replayable WAV + metadata JSON
+        monkeypatch.setenv("STT_DEBUG_AUDIO_DIR", str(tmp_path / "dbg_audio"))
+        saved = stt_mod.save_debug_stt_turn(
+            "call-123",
+            2,
+            b"\x00\x01" * 1600,
+            audio_mime="audio/pcm",
+            sample_rate=16000,
+            transcript="మేము clothing business చేస్తున్నాం sir",
+            stt_config={"model": "saaras:v4", "mode": "codemix", "keyterms": []},
+            force=True,
+        )
+        assert saved and saved.endswith("call-123_2.wav")
+        assert (tmp_path / "dbg_audio" / "call-123_2.wav").is_file()
+        assert (tmp_path / "dbg_audio" / "call-123_2.json").is_file()
 
 
 def test_sarvam_stt_endpoint_with_keyterms_and_errors(sarvam_client, monkeypatch):
@@ -124,7 +138,7 @@ def test_sarvam_stt_endpoint_with_keyterms_and_errors(sarvam_client, monkeypatch
     assert body["language"] == "English"
     assert "Lokesh" in body["text"]
     assert captured["model"] == "saaras:v4"
-    assert isinstance(captured["keyterms"], list)
+    assert "keyterms" not in captured
 
 
 def test_sarvam_tts_voices_and_synthesis(sarvam_client, monkeypatch):

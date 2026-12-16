@@ -264,7 +264,7 @@ def test_multilingual_auto_detection_telugu_hindi_multiturn_rag_and_reconnect(
         te_ai = next(e for e in te_events if e.get("type") == "ai_response")
         assert te_ai["language"] == "Telugu"
         te_chunks = [e for e in te_events if e.get("type") == "tts_audio_chunk"]
-        assert te_chunks[0]["voice_id"] == "tarun_te_narration"
+        assert te_chunks[0]["voice_id"] == "pooja_te_conversation"
 
         # 2. Hindi turn -> keeps ONE session voice speaker locked while only language_code changes
         ws.send_json(
@@ -279,7 +279,7 @@ def test_multilingual_auto_detection_telugu_hindi_multiturn_rag_and_reconnect(
         hi_ai = next(e for e in hi_events if e.get("type") == "ai_response")
         assert hi_ai["language"] == "Hindi"
         hi_chunks = [e for e in hi_events if e.get("type") == "tts_audio_chunk"]
-        assert hi_chunks[0]["voice_id"] == te_chunks[0]["voice_id"] == "tarun_te_narration"
+        assert hi_chunks[0]["voice_id"] == te_chunks[0]["voice_id"] == "pooja_te_conversation"
 
         # 3. English RAG Turn 1
         ws.send_json(
@@ -706,6 +706,6 @@ def test_browser_ws_streams_bulbul_wav_chunks_at_calm_conversational_pace(
         decoded_hdr = base64.b64decode(chunks[0]["audio_base64"])[:4]
         assert decoded_hdr == b"RIFF"
         assert ws_calls[0]["codec"] == "linear16"
-        assert ws_calls[0]["pace"] == 0.96
-        assert ws_calls[0]["temperature"] == 0.40
+        assert ws_calls[0]["pace"] == 1.0
+        assert ws_calls[0]["temperature"] == 0.75
         assert ws_calls[0]["voice_id"] == "sunny_en_social"

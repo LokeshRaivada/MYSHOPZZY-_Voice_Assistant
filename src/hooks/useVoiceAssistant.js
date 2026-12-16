@@ -21,11 +21,25 @@ const BARGE_IN_MAX_DIP_MS = 120;
 const BARGE_IN_ECHO_GUARD_MS = 180;
 const SILENCE_HANGOVER_MS = 720;
 const SHORT_SPEECH_HANGOVER_MS = 650;
-const INCOMPLETE_SILENCE_HANGOVER_MS = 1250;
+const INCOMPLETE_SILENCE_HANGOVER_MS = 1520;
 const LONG_SPEECH_MIN_MS = 850;
 
 const _INCOMPLETE_TRAIL_RE =
-  /(?:,|లో|కి|ని|ను|లోనే|ద్వారా|through|అంటే|అనేవి|మరియు|కానీ|అయితే|నుంచి|వరకు|గురించి|కోసం|తర్వాత|and|or|but|so|because|with|for|to|that|which)\s*$/i;
+  /(?:,|మాది|మాకు|మేము|నాకు|నేను|అది|ఇది|లో|కి|ని|ను|లోనే|ద్వారా|through|అంటే|అనేవి|మరియు|కానీ|అయితే|నుంచి|వరకు|గురించి|కోసం|తర్వాత|and|or|but|so|because|with|for|to|that|which)[.!?।]*\s*$/i;
+const _COMPLETE_SINGLE_WORD_RE =
+  /^(?:హా+|అవును|అవునండి|లేదు|లేదండి|సరే|ఓకే|కాదు|ధన్యవాదాలు|థాంక్స్|yes+|no+|ok(?:ay)?|sure|thanks?|thank|hello+|bye|lokesh|ramesh|pro|advance|[\d,]+)[.!?।]*$/i;
+
+function isIncompleteUtteranceTranscript(partialSnap, utteranceElapsed) {
+  const s = String(partialSnap || '').trim();
+  if (!s) return false;
+  if (_INCOMPLETE_TRAIL_RE.test(s)) return true;
+  const words = s.replace(/[.!?।]+$/g, '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1 && /[.!?।]$/.test(s) && !_COMPLETE_SINGLE_WORD_RE.test(s)) {
+    return true;
+  }
+  // Only apply extra pause wait to single clearly unfinished fragment words, never complete multi-word answers like "లేదు sir website."
+  return utteranceElapsed >= 1500 && words.length === 1 && !_COMPLETE_SINGLE_WORD_RE.test(s) && !/\d/.test(s);
+}
 const BACKCHANNEL_MIN_SPEECH_MS = 4000;
 const IDLE_ROLLOVER_MS = 8000;
 const MAX_UTTERANCE_MS = 25000;
@@ -141,9 +155,9 @@ export const LANGUAGE_CONFIG = {
 };
 
 export const DEFAULT_MALE_SARVAM_VOICE_BY_LANG = {
-  English: 'sunny_en_social',
-  Telugu: 'tarun_te_narration',
-  Hindi: 'tarun_hi_sales',
+  English: 'ishita_enhi_customer',
+  Telugu: 'pooja_te_conversation',
+  Hindi: 'kavya_hi_conversational',
 };
 
 export const VOICE_STATES = {
@@ -400,10 +414,10 @@ export function useVoiceAssistant({
     } else if (!isSessionActiveRef.current) {
       const targetLang =
         languageRef.current === 'Auto' ? detectedLanguageRef.current : languageRef.current;
-      activeCallVoiceIdRef.current =
+        activeCallVoiceIdRef.current =
         piperVoiceSelectionByLangRef.current[targetLang] ||
         DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-        'sunny_en_social';
+        'pooja_te_conversation';
     }
 
     if (
@@ -637,7 +651,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[targetLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-          'tarun_te_narration';
+          'pooja_te_conversation';
         speakingStartedAtRef.current = Date.now();
         setTtsState('speaking');
         setAssistantState(VOICE_STATES.ASSISTANT_SPEAKING);
@@ -1562,7 +1576,7 @@ export function useVoiceAssistant({
         clonedVoiceRef.current?.voice_id ||
         activeCallVoiceIdRef.current ||
         piperVoiceSelectionByLangRef.current[voiceLang] ||
-        'tarun_te_narration';
+        'pooja_te_conversation';
       return voiceWsClient.sendJson({
         type: 'user_message',
         utterance_id: uttId,
@@ -1593,10 +1607,10 @@ export function useVoiceAssistant({
       (isSessionActiveRef.current && activeCallVoiceIdRef.current
         ? activeCallVoiceIdRef.current
         : nextLang === 'Auto' || nextLang === 'Telugu'
-        ? piperVoiceSelectionByLangRef.current.Telugu || 'tarun_te_narration'
+        ? piperVoiceSelectionByLangRef.current.Telugu || 'pooja_te_conversation'
         : piperVoiceSelectionByLangRef.current[targetLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-          'tarun_te_narration');
+          'pooja_te_conversation');
     activeCallVoiceIdRef.current = nextVoiceId;
 
     voiceWsClient.updateParams({
@@ -1844,7 +1858,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-          'tarun_te_narration';
+          'pooja_te_conversation';
 
         setErrorMessage('');
         setProcessingSubphase('transcribing');
@@ -2001,7 +2015,7 @@ export function useVoiceAssistant({
                 : activeCallVoiceIdRef.current ||
                   piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
                   DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-                  'sunny_en_social');
+                  'pooja_te_conversation');
 
             voiceWsClient.sendJson({
               type: 'audio_start',
@@ -2038,10 +2052,7 @@ export function useVoiceAssistant({
             });
           }
           const partialSnap = (latestSttPartialRef.current || '').trim();
-          const looksIncomplete =
-            partialSnap.length >= 4 &&
-            (_INCOMPLETE_TRAIL_RE.test(partialSnap) ||
-              (utteranceElapsed >= 1500 && !/[.!?।]$/.test(partialSnap)));
+          const looksIncomplete = isIncompleteUtteranceTranscript(partialSnap, utteranceElapsed);
           const adaptiveHangover = looksIncomplete
             ? INCOMPLETE_SILENCE_HANGOVER_MS
             : utteranceElapsed >= LONG_SPEECH_MIN_MS
@@ -2223,7 +2234,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-          'tarun_te_narration';
+          'pooja_te_conversation';
 
         setErrorMessage('');
         setProcessingSubphase('transcribing');
@@ -2306,7 +2317,7 @@ export function useVoiceAssistant({
                 : activeCallVoiceIdRef.current ||
                   piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
                   DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-                  'sunny_en_social');
+                  'pooja_te_conversation');
 
             voiceWsClient.sendJson({
               type: 'audio_start',
@@ -2335,10 +2346,7 @@ export function useVoiceAssistant({
           const silenceElapsed = now - lastSpeechAt;
           const utteranceElapsed = now - speechStartedAt;
           const partialSnap = (latestSttPartialRef.current || '').trim();
-          const looksIncomplete =
-            partialSnap.length >= 4 &&
-            (_INCOMPLETE_TRAIL_RE.test(partialSnap) ||
-              (utteranceElapsed >= 1500 && !/[.!?।]$/.test(partialSnap)));
+          const looksIncomplete = isIncompleteUtteranceTranscript(partialSnap, utteranceElapsed);
           const adaptiveHangover = looksIncomplete
             ? INCOMPLETE_SILENCE_HANGOVER_MS
             : utteranceElapsed >= LONG_SPEECH_MIN_MS
@@ -2441,10 +2449,10 @@ export function useVoiceAssistant({
           const activeVoiceId =
             clonedVoiceRef.current?.voice_id ||
             (targetLanguage === 'Auto'
-              ? piperVoiceSelectionByLangRef.current.Telugu || 'tarun_te_narration'
+              ? piperVoiceSelectionByLangRef.current.Telugu || 'pooja_te_conversation'
               : piperVoiceSelectionByLangRef.current[effectiveVoiceLang] ||
                 DEFAULT_MALE_SARVAM_VOICE_BY_LANG[effectiveVoiceLang] ||
-                'tarun_te_narration');
+                'pooja_te_conversation');
           activeCallVoiceIdRef.current = activeVoiceId;
           voiceWsClient.connect(
             {

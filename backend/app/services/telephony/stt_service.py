@@ -6,7 +6,6 @@ from app.core.config import settings
 from app.services.sarvam_stt_service import (
     SarvamSttError,
     SarvamStreamingSttSession,
-    collect_contextual_keyterms,
     transcribe_sarvam_pcm,
 )
 from app.services.telephony.call_audio_service import pcm_rms_energy
@@ -53,13 +52,11 @@ def create_telephone_stt_stream(
     language: str = "Auto",
     db=None,
 ) -> Optional[SarvamStreamingSttSession]:
-    """Create a Sarvam Saaras v4 streaming PCM STT session for low-latency live calling."""
+    """Create a plain Sarvam Saaras v4 streaming PCM STT session (no hints or keyterms)."""
     if not (settings.SARVAM_API_KEY or "").strip():
         return None
-    terms = collect_contextual_keyterms(db)
     return SarvamStreamingSttSession(
         language=language,
-        keyterms=terms,
         sample_rate=sample_rate,
         input_audio_codec="pcm_s16le",
         high_vad_sensitivity=True,

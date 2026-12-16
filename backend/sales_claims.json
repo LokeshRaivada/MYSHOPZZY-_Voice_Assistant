@@ -1,18 +1,51 @@
 {
   "instant_website": {
-    "text": "website కొన్ని నిమిషాల్లోనే ready అవుతుంది",
-    "confirmed": false
+    "text": "మా MyShopzzy లో website కొన్ని నిమిషాల్లోనే ready అవుతుంది sir",
+    "confirmed": true
   },
   "no_commission": {
-    "text": "MyShopzzy మీ sales మీద commission తీసుకోదు, customer payment నేరుగా మీ account కి వస్తుంది",
-    "confirmed": false
+    "text": "మీ customers website లో కొని pay చేసిన డబ్బు నేరుగా మీ bank account కే వస్తుంది sir, మేము commission తీసుకోము.",
+    "confirmed": true,
+    "applies_to": ["pro", "advance"],
+    "note": "No commission applies to Pro and Advance paid plans only; 15-day free trial has 5% commission."
   },
   "gateway_note": {
     "text": "Payment gateway charges మాత్రం gateway బట్టి ఉండొచ్చు, మా team exact గా చెప్తారు",
     "confirmed": true
   },
   "free_trial": {
-    "text": "15 days free trial",
+    "text": "Fifteen days free trial ఉంది, card అవసరం లేదు, twenty-five products వరకు పెట్టుకోవచ్చు, కాకపోతే trial లో five percent commission ఉంటుంది",
+    "confirmed": true
+  },
+  "pro_plan": {
+    "price_yearly_words": "one thousand nine hundred ninety-nine rupees",
+    "features": [
+      "unlimited products",
+      "POS billing for shop sales",
+      "delivery charge management",
+      "barcode scanner",
+      "Shiprocket",
+      "coupon codes",
+      "inventory tracking",
+      "own payment gateway",
+      "hot sales",
+      "most viewed / most bought / recently viewed product sections"
+    ],
+    "commission": "no commission",
+    "confirmed": true
+  },
+  "advance_plan": {
+    "price_yearly_words": "two thousand nine hundred ninety-nine rupees",
+    "includes_all_pro": true,
+    "extra_features_only": [
+      "international orders",
+      "web push notifications"
+    ],
+    "commission": "no commission",
+    "confirmed": true
+  },
+  "international_plan": {
+    "price_yearly_words": "nine thousand five hundred ninety-nine rupees",
     "confirmed": false
   },
   "client_examples": {

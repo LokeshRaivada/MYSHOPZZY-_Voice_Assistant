@@ -9,6 +9,12 @@ backend/uploads/
 backend/models/
 backend/qdrant_storage/
 qdrant_storage/
+debug_audio/*
+!debug_audio/sample_cust_09_clothing.wav
+backend/audio_comparisons/
+voice_test/
+*.db
+*.sqlite*
 
 # Python
 __pycache__/

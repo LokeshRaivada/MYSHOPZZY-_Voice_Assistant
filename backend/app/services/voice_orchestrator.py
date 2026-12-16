@@ -24,16 +24,31 @@ _SALES_CLAIMS_CACHE: Dict[str, Any] = {"mtime": None, "data": {}}
 def load_sales_claims() -> Dict[str, Dict[str, Any]]:
     """Load backend/sales_claims.json (hot-reloaded by mtime) controlling confirmed vs unconfirmed company claims."""
     defaults: Dict[str, Dict[str, Any]] = {
-        "instant_website": {"text": "website కొన్ని నిమిషాల్లోనే ready అవుతుంది", "confirmed": False},
-        "no_commission": {
-            "text": "MyShopzzy మీ sales మీద commission తీసుకోదు, customer payment నేరుగా మీ account కి వస్తుంది",
-            "confirmed": False,
-        },
-        "gateway_note": {
-            "text": "Payment gateway charges మాత్రం gateway బట్టి ఉండొచ్చు, మా team exact గా చెప్తారు",
+        "pro_plan": {
+            "text": "Pro plan సంవత్సరానికి one thousand nine hundred ninety-nine rupees, unlimited products, shop billing, Shiprocket delivery, coupons ఇంకా payment gateway అన్నీ ఉంటాయి, commission ఉండదు",
             "confirmed": True,
         },
-        "free_trial": {"text": "15 days free trial", "confirmed": False},
+        "advance_plan": {
+            "text": "Advance plan సంవత్సరానికి two thousand nine hundred ninety-nine rupees, Pro లో ఉన్నవన్నీ ఉండి extra గా వేరే దేశాల నుంచి orders ఇంకా web push notifications వస్తాయి, commission ఉండదు",
+            "confirmed": True,
+        },
+        "instant_website": {"text": "మా MyShopzzy లో website కొన్ని నిమిషాల్లోనే ready అవుతుంది sir", "confirmed": True},
+        "no_commission": {
+            "text": "మీ customers website లో కొని pay చేసిన డబ్బు నేరుగా మీ bank account కే వస్తుంది sir, మేము commission తీసుకోము.",
+            "confirmed": True,
+        },
+        "gateway_note": {
+            "text": "Payment gateway charges మాత్రం gateway బట్టి ఉండొచ్చు, మా team exact గా చెప్తారు.",
+            "confirmed": True,
+        },
+        "free_trial": {
+            "text": "Fifteen days free trial ఉంది, card అవసరం లేదు, twenty-five products వరకు పెట్టుకోవచ్చు, trial లో five percent sales commission ఉంటుంది",
+            "confirmed": True,
+        },
+        "international_plan": {
+            "text": "International plan (9,599) — unconfirmed; do not mention unless explicitly confirmed",
+            "confirmed": False,
+        },
         "client_examples": {"text": "jewellery, vegetables, grocery shops కి websites చేశాం", "confirmed": False},
     }
     try:
@@ -81,6 +96,13 @@ def _scrub_unconfirmed_claims(text: str, claims: Optional[Dict[str, Dict[str, An
             flags=re.IGNORECASE,
         )
         out = re.sub(r"\b(?:15|fifteen)\s*days?\s*(?:free\s*)?trial\b", "", out, flags=re.IGNORECASE)
+    if not bool((cl.get("international_plan") or {}).get("confirmed", False)):
+        out = re.sub(
+            r"[^.!?।]*(?:9,599|9599|nine\s+thousand\s+five\s+hundred\s+(?:and\s+)?ninety[-\s]*nine|international\s+plan)[^.!?।]*[.!?।]?\s*",
+            " ",
+            out,
+            flags=re.IGNORECASE,
+        )
     if not bool((cl.get("client_examples") or {}).get("confirmed", False)):
         out = re.sub(
             r"[^.!?।]*(?:20\s*[–-]\s*30\s*businesses|50\+\s*businesses|shops?\s*కి\s*websites?\s*చేశాం|websites?\s*చేశాం)[^.!?।]*[.!?।]?\s*",
@@ -88,9 +110,9 @@ def _scrub_unconfirmed_claims(text: str, claims: Optional[Dict[str, Dict[str, An
             out,
             flags=re.IGNORECASE,
         )
-    # Never claim a feature belongs specifically to a named plan unless confirmed
+    # Never claim unverified features (outside verified Pro/Advance catalog) belong to Pro/Advance plans
     out = re.sub(
-        r"[^.!?।]*(?:\bin\s+(?:the\s+)?(?:pro|advance)\s+plan\b|(?:pro|advance)\s+plan\s+లో\s+(?:pos|delivery|shiprocket|excel|features?\s+ఉంటాయి)|(?:pro|advance)\s+plan[^.!?।]*(?:with\s+POS\s+billing|POS\s+billing\s+తో))[^.!?।]*[.!?।]?\s*",
+        r"[^.!?।]*(?:pro|advance)\s+plan[^.!?।]*(?:employee\s+permissions|shipmozo|\berp\b|\bcrm\b|whatsapp\s+bot|loyalty\s+points|tally|multi[-\s]?branch|ai\s+chatbot)[^.!?।]*[.!?।]?\s*",
         " ",
         out,
         flags=re.IGNORECASE,
@@ -113,6 +135,11 @@ logger = logging.getLogger("myshopzzy.orchestrator")
 _ORIG_STREAM_GEMINI = stream_gemini_chat
 _ORIG_GEN_GEMINI = generate_gemini_chat
 
+def get_agent_name() -> str:
+    """Return single configured sales agent persona name (defaults to 'Pooja')."""
+    return (getattr(settings, "AGENT_NAME", None) or "Pooja").strip() or "Pooja"
+
+
 SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = {
     "English": {
         "bcp47": "en-IN",
@@ -126,7 +153,7 @@ SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = {
         "tts_voice": settings.SARVAM_TTS_SPEAKER_TE,
         "instruction": (
             "Respond in natural spoken Hyderabad Tenglish: simple everyday spoken Telugu sentences (తెలుగు script) keeping common English business words "
-            "(shop, business, online, website, order, customer, stock, delivery, billing, plan, demo, price, call, free, minute, Instagram, WhatsApp, products, store, dashboard, MyShopzzy, Tarun, sir, madam) "
+            f"(shop, business, online, website, order, customer, stock, delivery, billing, plan, demo, price, call, free, minute, Instagram, WhatsApp, products, store, dashboard, MyShopzzy, {getattr(settings, 'AGENT_NAME', 'Pooja')}, sir, madam) "
             "in English Latin script—never translate them and never use bookish, news-reader, or textbook Telugu. Never say 'నమస్కారం అండి' or 'website visitor'."
         ),
     },
@@ -257,17 +284,20 @@ def build_initial_greeting(
     en_q_hon = f", {hon}" if hon in {"sir", "madam"} else ""
     hi_hon_comma = f" {hon}," if hon in {"sir", "madam"} else " जी,"
 
+    agent_name = get_agent_name()
     if lang == "Telugu":
-        return f"Hello {hon}, నేను MyShopzzy నుంచి Tarun మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా {hon}?"
+        return f"Hello {hon}, నేను MyShopzzy నుంచి {agent_name} మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా {hon}?"
     if lang == "Hindi":
-        return f"Hello{hi_hon_comma} मैं MyShopzzy से Tarun बोल रहा हूँ। आपने हमारी Instagram reel देखकर e-commerce website के लिए enquiry की थी ना?"
-    return f"Hello{en_hon_comma} this is Tarun calling from MyShopzzy. You enquired about an e-commerce website after watching our Instagram reel, right{en_q_hon}?"
+        return f"Hello{hi_hon_comma} मैं MyShopzzy से {agent_name} बोल रही हूँ। आपने हमारी Instagram reel देखकर e-commerce website के लिए enquiry की थी ना?"
+    return f"Hello{en_hon_comma} this is {agent_name} calling from MyShopzzy. You enquired about an e-commerce website after watching our Instagram reel, right{en_q_hon}?"
 
+
+_DEFAULT_AGENT_NAME = get_agent_name()
 
 GREETING_TEXTS: Dict[str, str] = {
-    "English": "Hello sir, this is Tarun calling from MyShopzzy. You enquired about an e-commerce website after watching our Instagram reel, right, sir?",
-    "Telugu": "Hello sir, నేను MyShopzzy నుంచి Tarun మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా sir?",
-    "Hindi": "Hello sir, मैं MyShopzzy से Tarun बोल रहा हूँ। आपने हमारी Instagram reel देखकर e-commerce website के लिए enquiry की थी ना?",
+    "English": f"Hello sir, this is {_DEFAULT_AGENT_NAME} calling from MyShopzzy. You enquired about an e-commerce website after watching our Instagram reel, right, sir?",
+    "Telugu": f"Hello sir, నేను MyShopzzy నుంచి {_DEFAULT_AGENT_NAME} మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా sir?",
+    "Hindi": f"Hello sir, मैं MyShopzzy से {_DEFAULT_AGENT_NAME} बोल रही हूँ। आपने हमारी Instagram reel देखकर e-commerce website के लिए enquiry की थी ना?",
 }
 
 OUTBOUND_GREETING_TEXTS: Dict[str, str] = dict(GREETING_TEXTS)
@@ -888,6 +918,19 @@ _COMPANY_ANCHORS = (
     "furniture",
     "sell online",
     "selling",
+    "mobile app",
+    "app",
+    "renewal",
+    "renew",
+    "after one year",
+    "payment gateway",
+    "gateway",
+    "support",
+    "edit",
+    "billing",
+    "cancel",
+    "cancellation",
+    "ready",
     "బిజినెస్",
     "వ్యాపారం",
     "ధర",
@@ -931,9 +974,9 @@ _COMPANY_ANCHORS = (
 
 _EXPLAIN_PARTS_ORDER = (
     ("website", "online website & product catalog (up to ten images per product, bulk Excel upload, categories, themes)"),
-    ("orders_delivery", "orders, WhatsApp & shipping delivery (Shiprocket and Shipmozo tracking, abandoned order follow-up, coupons)"),
-    ("pos_billing", "in-shop POS billing & management (cash, card, UPI, GST invoices, stock sync, accounts & employee permissions)"),
-    ("plans", "annual subscription plans (Pro one thousand nine hundred ninety-nine per year, Advance two thousand nine hundred ninety-nine per year, International nine thousand five hundred ninety-nine per year)"),
+    ("orders_delivery", "orders, WhatsApp & shipping delivery (Shiprocket delivery tracking, abandoned order follow-up, coupons)"),
+    ("pos_billing", "in-shop POS billing & management (cash, card, UPI, GST invoices, barcode scanner, inventory tracking)"),
+    ("plans", "annual subscription plans (Pro one thousand nine hundred ninety-nine per year, Advance two thousand nine hundred ninety-nine per year)"),
 )
 
 _EXPLAIN_MODE_RE = re.compile(
@@ -959,17 +1002,17 @@ _GENERIC_FOLLOWUP_RE = re.compile(
 )
 
 _LEADING_REACTION_RE = re.compile(
-    r"^\s*(?:హా|అవును|అవునా|ఓకే|సరే(?:\s+సరే)?|ఓ,?\s*అలాగా|అర్థమైంది|చాలా\s+బాగుంది|మంచి\s+question|"
+    r"^\s*(?:అయ్యో,?\s*(?:అది\s+)?చాలా\s+కష్టమే(?:\s+కదా)?|అయ్యో|wow,?\s*super|చాలా\s+సంతోషం|కదా|హా|అవును|అవునా|ఓకే|సరే(?:\s+సరే)?|ఓ,?\s*అలాగా|అర్థమైంది|చాలా\s+బాగుంది|మంచి\s+question|"
     r"super|great|oh\s+nice|nice(?:\s+to\s+\w+)?|sure|okay|ok|yes|yeah|right|i\s+see|got\s+it|good\s+question|"
-    r"हाँ|जी\s+बिल्कुल|अच्छा|ठीक\s+है|समझ\s+गया|अच्छा\s+सवाल\s+है)"
+    r"हाँ|जी\s+बिल्कुल|अच्छा|ठीक\s+है|समझ\s+(?:गया|गई)|अच्छा\s+सवाल\s+है)"
     r"(?:[\s,]*(?:sir|madam|అండి|జీ|जी))?\s*[!.,।]*\s*",
     re.IGNORECASE,
 )
 
 _REACTION_EXTRACT_RE = re.compile(
-    r"^\s*((?:హా|అవును|అవునా|ఓకే|సరే(?:\s+సరే)?|ఓ,?\s*అలాగా|అర్థమైంది|చాలా\s+బాగుంది|మంచి\s+question|"
+    r"^\s*((?:అయ్యో,?\s*(?:అది\s+)?చాలా\s+కష్టమే(?:\s+కదా)?|అయ్యో|wow,?\s*super|చాలా\s+సంతోషం|కదా|హా|అవును|అవునా|ఓకే|సరే(?:\s+సరే)?|ఓ,?\s*అలాగా|అర్థమైంది|చాలా\s+బాగుంది|మంచి\s+question|"
     r"super|great|oh\s+nice|nice|sure|okay|ok|yes|yeah|right|i\s+see|got\s+it|"
-    r"हाँ|जी\s+बिल्कुल|अच्छा|ठीक\s+है|समझ\s+गया)(?:[\s,]+(?:sir|madam|అండి))?)",
+    r"हाँ|जी\s+बिल्कुल|अच्छा|ठीक\s+है|समझ\s+(?:गया|गई))(?:[\s,]+(?:sir|madam|అండి))?)",
     re.IGNORECASE,
 )
 
@@ -982,10 +1025,10 @@ def _expand_voice_search_query(clean_query: str) -> str:
 
     is_price_obj = any(k in low for k in ("too high", "expensive", "ఎక్కువ", "మెహంగా"))
     if (
-        any(k in low for k in ("price", "pricing", "cost", "rate", "ధర", "రేటు", "ఎంత", "ప్రైస్", "कीमत", "कितना", "plan", "plans"))
+        any(k in low for k in ("price", "pricing", "cost", "rate", "ధర", "రేటు", "ఎంత", "ప్రైస్", "कीमत", "कितना", "plan", "plans", "difference", "తేడా"))
         and not is_price_obj
     ):
-        extras.append("annual subscription plans overview pro 1999 advance 2999 international 9599")
+        extras.append("annual subscription plans overview pro 1999 advance 2999 free trial 5 percent commission")
 
     if any(k in low for k in ("delivery", "డెలివరీ", "shipping", "dispatch", "courier", "కొరియర్", "tracking", "shiprocket", "shipmozo", "डिलीवरी")):
         extras.append("order management shipping integrations shiprocket shipmozo order tracking delivery")
@@ -1083,7 +1126,9 @@ def remove_repeated_turn_phrases(
 
     if call_memory and not allow_closing:
         cust_tag_base = str(call_memory.get("customer_first_name") or "").strip()
-        if cust_tag_base and call_memory.get("name_used_count", 0) >= 1:
+        cur_turn_num = int(call_memory.get("assistant_turn_count", 0))
+        last_name_turn = int(call_memory.get("last_name_turn", -99))
+        if cust_tag_base and int(call_memory.get("name_used_count", 0)) >= 1 and (cur_turn_num - last_name_turn) < 2:
             out = re.sub(
                 rf"^\s*{re.escape(cust_tag_base)}\s*(?:గారు|జీ|ji)?[,!\s]+",
                 "",
@@ -1093,8 +1138,24 @@ def remove_repeated_turn_phrases(
             if out and out[0].islower():
                 out = out[0].upper() + out[1:]
         used_qs = list(call_memory.get("used_questions") or [])
+        used_sents_norm = {
+            re.sub(r"\s+", " ", str(xs or "").strip().lower())
+            for xs in (call_memory.get("used_sentences") or [])
+            if xs
+        }
         sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", out) if s.strip()]
         pres_norm = (preserve_suffix or "").strip()
+        if len(sents) >= 2:
+            deduped_sents: List[str] = []
+            for s in sents:
+                s_norm = re.sub(r"\s+", " ", s.lower()).strip()
+                is_pres = bool(pres_norm and (pres_norm in s or s in pres_norm))
+                if not is_pres and s_norm in used_sents_norm:
+                    continue
+                deduped_sents.append(s)
+            if deduped_sents:
+                sents = deduped_sents
+                out = " ".join(sents).strip()
         last_is_preserved = bool(pres_norm and sents and (pres_norm in sents[-1] or sents[-1] in pres_norm))
         if len(sents) >= 2 and sents[-1].endswith("?") and not last_is_preserved:
             q_key = _normalize_question_key(sents[-1])
@@ -1117,16 +1178,65 @@ def remove_repeated_turn_phrases(
     return out
 
 
+def _strip_extra_honorifics_in_text(text: str, *, max_keep: int = 1) -> str:
+    """Ensure at most `max_keep` occurrences of sir/madam/అండి remain cleanly in one turn (keeps trailing/question honorific first)."""
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    hon_pat = re.compile(r"(?:,\s*)?\b(?:sir|madam)\b|(?:,\s*)?(?<![\u0C00-\u0C7F])అండి(?![\u0C00-\u0C7F])", re.IGNORECASE)
+    matches = list(hon_pat.finditer(clean))
+    if len(matches) <= max_keep:
+        return clean
+    drop_count = len(matches) - max(0, max_keep)
+    out_parts: List[str] = []
+    last_idx = 0
+    for idx, m in enumerate(matches):
+        if idx >= drop_count:
+            break
+        out_parts.append(clean[last_idx : m.start()])
+        last_idx = m.end()
+    out_parts.append(clean[last_idx:])
+    collapsed = "".join(out_parts)
+    collapsed = re.sub(r"\s+([,.!?।])", r"\1", collapsed)
+    collapsed = re.sub(r"\s{2,}", " ", collapsed).strip(" ,")
+    return collapsed or clean
+
+
+def enforce_human_honorific_pacing(
+    text: str,
+    *,
+    call_memory: Optional[Dict[str, Any]] = None,
+    allow_frequency_trim: bool = True,
+    stage_label: Optional[str] = None,
+) -> str:
+    """Never allow >1 honorific per turn, and on LLM turns enforce at most once every 2-3 turns."""
+    clean = (text or "").strip()
+    if not clean or stage_label == "STT_LOW_CONFIDENCE_REPEAT":
+        return clean
+    max_keep = 1
+    if allow_frequency_trim and call_memory is not None:
+        cur_turn = int(call_memory.get("assistant_turn_count", 0))
+        last_hon_turn = int(call_memory.get("last_honorific_turn", -99))
+        if (cur_turn - last_hon_turn) < 2:
+            max_keep = 0
+    return _strip_extra_honorifics_in_text(clean, max_keep=max_keep)
+
+
 def record_call_phrases(
     text: str,
     call_memory: Optional[Dict[str, Any]],
     *,
     used_part: Optional[str] = None,
 ) -> None:
-    """Record opener reaction, question, and explain-mode section in call_memory and unified profile."""
+    """Record opener reaction, question, exact sentences, honorific/name cadence, and explain-mode section."""
     if not call_memory or not text:
         return
+    cur_turn = int(call_memory.get("assistant_turn_count", 0)) + 1
+    call_memory["assistant_turn_count"] = cur_turn
+    if re.search(r"\b(?:sir|madam)\b|(?<![\u0C00-\u0C7F])అండి(?![\u0C00-\u0C7F])", text, flags=re.IGNORECASE):
+        call_memory["last_honorific_turn"] = cur_turn
     used_rx = call_memory.setdefault("used_reactions", [])
+    used_sents = call_memory.setdefault("used_sentences", [])
     prof = call_memory.get("customer_profile")
     c_state = call_memory.get("call_state")
     phrases = prof.setdefault("phrases_used", []) if isinstance(prof, dict) else call_memory.setdefault("phrases_used", [])
@@ -1153,6 +1263,10 @@ def record_call_phrases(
     used_qs = call_memory.setdefault("used_questions", [])
     for sent in re.split(r"(?<=[.!?।])\s+", text.strip()):
         s = sent.strip()
+        if s and s.lower() not in {x.lower() for x in used_sents}:
+            used_sents.append(s)
+            if len(used_sents) > 40:
+                del used_sents[:-40]
         if s.endswith("?") and len(s.split()) >= 3:
             if s not in used_qs:
                 used_qs.append(s)
@@ -1164,13 +1278,14 @@ def record_call_phrases(
         covered = call_memory.setdefault("explain_parts_covered", [])
         if used_part not in covered:
             covered.append(used_part)
-    if re.search(r"\b(?:orders?|deliver(?:y|ies)|రోజుకి\s+ఎన్ని|ఎన్ని\s+orders|ఎన్ని\s+deliveries)\b", text, flags=re.IGNORECASE) and "?" in text:
+    if re.search(r"(?:రోజుకి\s+ఎన్ని|ఎన్ని\s+(?:orders?|deliver(?:y|ies))|how\s+many\s+(?:daily\s+)?(?:orders?|deliver(?:y|ies))|कितने\s+orders?)", text, flags=re.IGNORECASE) and "?" in text:
         asked_topics = call_memory.setdefault("asked_topics", [])
         if "volume" not in asked_topics:
             asked_topics.append("volume")
     cust_first = str(call_memory.get("customer_first_name") or "").strip()
     if cust_first and re.search(rf"\b{re.escape(cust_first)}\b", text, flags=re.IGNORECASE):
         call_memory["name_used_count"] = int(call_memory.get("name_used_count", 0)) + 1
+        call_memory["last_name_turn"] = cur_turn
 
 _SENSITIVE_UNLISTED_METRICS = (
     "revenue",
@@ -1392,11 +1507,40 @@ _DECLINE_PHRASES = (
     "interest లేదు",
     "అవసరం లేదు",
     "కాల్ చేయకండి",
+    "call చేయకండి",
     "नहीं चाहिए",
     "दिलचस्पी नहीं",
     "इंतरेस्ट नहीं",
     "कॉल मत",
     "व्यस्त हूँ",
+)
+
+_CONTINUE_TALKING_CUES = (
+    "చెప్పండి",
+    "మాట్లాడండి",
+    "మాట్లాడొచ్చు",
+    "కంటిన్యూ",
+    "tell me",
+    "go ahead",
+    "continue",
+)
+
+_STRICT_REFUSAL_PHRASES = (
+    "not interested",
+    "no interest",
+    "don't call",
+    "do not call",
+    "stop calling",
+    "wrong number",
+    "రాంగ్ నంబర్",
+    "తప్పు నంబర్",
+    "ఇంట్రెస్ట్ లేదు",
+    "interest లేదు",
+    "కాల్ చేయకండి",
+    "call చేయకండి",
+    "वద్దు, call చేయకండి",
+    "వద్దు, కాల్ చేయకండి",
+    "कॉल मत",
 )
 
 _ENQUIRY_NOT_REMEMBERED_RE = re.compile(
@@ -1479,14 +1623,20 @@ def classify_conversation_intent(
             "search_query": clean,
         }
 
-    # 0a. Polite decline / wrong number / stop calling respect check
+    # 0a. Polite decline / wrong number / stop calling respect check (mixed positive cues beat bare 'వద్దు')
+    has_continue_cue = any(cue in lower for cue in _CONTINUE_TALKING_CUES)
+    has_strict_refusal = any(phrase in lower for phrase in _STRICT_REFUSAL_PHRASES)
     if (
         "?" not in clean
+        and (not has_continue_cue or has_strict_refusal)
         and (
-            any(phrase in lower for phrase in _DECLINE_PHRASES)
-            or stripped in {"not now", "not right now"}
+            has_strict_refusal
+            or (
+                (any(phrase in lower for phrase in _DECLINE_PHRASES) or stripped in {"not now", "not right now"})
+                and not any(exc in lower for exc in _OBJECTION_EXCEPTION_CUES)
+                and not any(tok in lower for tok in ("free", "trial", "demo"))
+            )
         )
-        and not any(exc in lower for exc in _OBJECTION_EXCEPTION_CUES)
     ):
         return {
             "route": "polite_decline",
@@ -1500,6 +1650,7 @@ def classify_conversation_intent(
     # 0b. Busy caller wanting a later callback -> ask free time politely without pitching
     if (
         "?" not in clean
+        and not has_continue_cue
         and any(phrase in lower for phrase in _BUSY_LATER_PHRASES)
         and not any(phrase in lower for phrase in _DECLINE_PHRASES)
     ):
@@ -1642,6 +1793,25 @@ def classify_conversation_intent(
             "search_query": clean,
         }
 
+    # Fast-path discovery statements (e.g. "లేదు sir website.", "Orders WhatsApp through...") even without brand cues
+    if (
+        not _KB_INQUIRY_CUE_RE.search(clean)
+        and "?" not in clean
+        and (
+            _DISCOVERY_WEBSITE_NO_RE.search(clean)
+            or _DISCOVERY_WEBSITE_YES_RE.search(clean)
+            or _DISCOVERY_CHANNELS_RE.search(clean)
+        )
+    ):
+        return {
+            "route": "discovery_reply",
+            "use_rag": False,
+            "use_general_knowledge": False,
+            "escalation_requested": False,
+            "is_follow_up": False,
+            "search_query": clean,
+        }
+
     # 6. MyShopzzy / Knowledge-base specific query
     if has_company:
         return {
@@ -1687,13 +1857,16 @@ _DISCOVERY_BUSINESS_RE = re.compile(
 _DISCOVERY_WEBSITE_YES_RE = re.compile(
     r"(?:\b(existing website|already have (?:a )?(?:web)?site|have (?:a |our )?(?:web)?site|"
     r"my (?:web)?site|website undi|site undi|website hai|site hai|yes website|"
-    r"shopify|woocommerce|wordpress|wix|magento|opencart|dukaan|bikayi)\b|(?:website|వెబ్‌?సైట్)\s*ఉంది|\bఉంది\b|वेबसाइट है)",
+    r"shopify|woocommerce|wordpress|wix|magento|opencart|dukaan|bikayi)\b|(?:website|వెబ్‌?సైట్)\s*ఉంది|वेबसाइट है)",
     re.IGNORECASE,
 )
 _DISCOVERY_WEBSITE_NO_RE = re.compile(
     r"(?:\b(no website|don'?t have (?:a |any )?(?:web)?site|do not have (?:a |any )?(?:web)?site|"
     r"haven'?t built|without (?:a )?(?:web)?site|no site yet|not yet|"
-    r"website ledh?u|site ledh?u|website nahi(?: hai)?|site nahi(?: hai)?)\b|(?:website|వెబ్‌?సైట్)\s*లేదు|ఇంకా\s*లేదు|\bలేదు\b|वेबसाइट नहीं)",
+    r"website ledh?u|site ledh?u|website nahi(?: hai)?|site nahi(?: hai)?)\b|"
+    r"(?:website|వెబ్‌?సైట్)\s*(?:ఏం|ఏమీ|అస్సలు|కూడా|ఇంకా)?\s*(?:లేదు|లేదండి|లేవు|లేవండి)|"
+    r"(?:^|[\s,.!?।])(?:లేదు|లేదండి|లేవు)\s+(?:sir\s+|madam\s+|అండి\s+)?(?:website|వెబ్‌?సైట్)|"
+    r"ఇంకా\s*లేదు|(?:^|[\s,.!?।])(?:లేదు|లేదండి)(?:$|[\s,.!?।])|वेबसाइट नहीं)",
     re.IGNORECASE,
 )
 _DISCOVERY_PLATFORM_RE = re.compile(
@@ -1731,6 +1904,23 @@ _SHORT_ACK_ONLY_RE = re.compile(
 )
 
 
+def _normalize_stt_plan_aliases(low: str) -> str:
+    """Normalize common STT mishearings like 'Fans-కి' / 'fans' in plan contexts to 'plans'."""
+    if not low:
+        return ""
+    if "fan" in low and (
+        re.search(r"\bfans?\s*[-\s]*(?:కి|కు|లో|గురించి)\b", low)
+        or any(k in low for k in ("difference", "diff", "compare", "తేడా", "price", "cost", "rate", "plan", "pro", "advance"))
+    ):
+        return re.sub(r"\bfans?\b", "plans", low)
+    return low
+
+
+def _money_no_commission_line(hon: str = "sir") -> str:
+    h = hon if hon in {"sir", "madam", "అండి"} else "sir"
+    return f"మీ customers website లో కొని pay చేసిన డబ్బు నేరుగా మీ bank account కే వస్తుంది {h}, మేము commission తీసుకోము."
+
+
 def _match_cached_voice_faq(
     *,
     query: str,
@@ -1738,6 +1928,7 @@ def _match_cached_voice_faq(
     honorific: str,
     kb_ready: bool,
     profile: Optional[Dict[str, Any]] = None,
+    call_memory: Optional[Dict[str, Any]] = None,
 ) -> Optional[str]:
     """Return instant KB-grounded <=20-word answer for repeated common pricing/feature questions."""
     if not kb_ready or not query:
@@ -1746,61 +1937,143 @@ def _match_cached_voice_faq(
     words = clean.split()
     if len(words) > 12:
         return None
-    low = clean.lower()
-    if any(bad in low for bad in ("too high", "expensive", "discount", "guarantee", "custom", "refund", "commission", "ఎక్కువ", "మెహంగా")):
+    low = _normalize_stt_plan_aliases(clean.lower())
+    if any(bad in low for bad in ("too high", "expensive", "discount", "guarantee", "custom", "refund", "ఎక్కువ", "మెహంగా")):
         return None
 
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
-    en_hon_comma = f" {hon}," if hon in {"sir", "madam"} else ","
     en_q_hon = f", {hon}" if hon in {"sir", "madam"} else ""
     hi_hon = hon if hon in {"sir", "madam"} else "जी"
+    claims = load_sales_claims()
+    intl_confirmed = bool((claims.get("international_plan") or {}).get("confirmed", False))
+    answered_topics = set((call_memory or {}).get("answered_topics") or [])
 
-    asks_price = any(k in low for k in ("price", "pricing", "plan", "cost", "charges", "rate", "fee", "ఎంత", "రేటు", "ధర", "कितना", "प्राइस", "प्लान"))
+    asks_diff = any(k in low for k in ("difference", "diff", "తేడా", "compare", "फर्क", "अंतर"))
+    asks_trial = any(k in low for k in ("free trial", "trial", "ట్రయల్", "ट्रायल")) and not any(k in low for k in ("వద్దు", "చెప్పండి"))
+    is_setup_time_or_renewal = any(
+        k in low
+        for k in ("ఎంత time", "how long", "ready అవుతుంది", "ఎన్ని నిమిషాల్లో", "renewal", "renew", "after one year")
+    )
+    has_plan_commit_without_price_q = bool(
+        re.search(r"\b(?:pro|advance)\b(?:\s+plan)?\s*(?:okay|ok|సరే|చాలు|అయితే\s*ok|తో)", low)
+    ) and "?" not in clean and not any(k in low for k in ("ఎంత", "price", "pricing", "cost", "charges", "rate", "fee", "ధర", "రేటు", "कितना"))
+    asks_price = (not is_setup_time_or_renewal) and (not has_plan_commit_without_price_q) and any(
+        k in low for k in ("price", "pricing", "plan", "cost", "charges", "rate", "fee", "ఎంత", "రేటు", "ధర", "कितना", "प्राइस", "प्लान")
+    )
     asks_features = any(k in low for k in ("features", "what do you offer", "what does myshopzzy", "benefits", "ఏమేం", "ఫీచర్స్", "क्या मिलेगा", "फीचर्स"))
 
-    has_pro = "pro" in low
-    has_adv = "advance" in low
-    has_intl = any(k in low for k in ("international", "usd", "multi-currency", "abroad", "overseas"))
+    has_pro = bool(re.search(r"\bpro\b|ప్రో", low))
+    has_adv = bool(re.search(r"\badvance\b|అడ్వాన్స్", low))
+    has_intl = any(k in low for k in ("international", "usd", "multi-currency", "abroad", "overseas", "వేరే దేశ"))
+
+    _unlisted_plan_feats = ("employee permission", "employee", "permissions", "erp", "crm", "loyalty", "whatsapp bot", "ai ", "ai chatbot", "tally", "shipmozo", "multi-branch", "franchise")
+    if (has_pro or has_adv or "plan" in low) and any(uf in low for uf in _unlisted_plan_feats):
+        if language == "English":
+            return f"I will show you the exact details in the demo{en_q_hon}."
+        if language == "Hindi":
+            return f"Demo में आपको exact दिखा दूँगी {hi_hon}।"
+        return f"Demo లో exact గా చూపిస్తా {hon}."
+
+    if asks_diff or (has_pro and has_adv):
+        is_repeat_diff = "plan_difference" in answered_topics
+        if call_memory is not None and "plan_difference" not in answered_topics:
+            call_memory.setdefault("answered_topics", []).append("plan_difference")
+        if language == "English":
+            prefix = "Sir, " if hon == "sir" else ("Madam, " if hon == "madam" else "")
+            if is_repeat_diff:
+                return f"To keep it simple{en_q_hon}, Pro is enough if you sell in India. Advance adds international orders."
+            return (
+                f"{prefix}Pro covers online store, shop billing, delivery, and coupons. "
+                f"Advance adds international orders and offer notifications, so Pro is enough in India{en_q_hon}."
+            )
+        if language == "Hindi":
+            if is_repeat_diff:
+                return f"सीधे शब्दों में कहें तो {hi_hon}, India में sell करना है तो Pro काफी है। विदेश के orders के लिए Advance।"
+            return (
+                f"{hi_hon}, Pro में online store, shop billing, delivery और coupons सब हैं। "
+                "Advance में extra सिर्फ international orders और offer notifications मिलते हैं, India के लिए Pro काफी है।"
+            )
+        if is_repeat_diff:
+            return f"Simple గా చెప్పాలంటే {hon}, India లో sell చేస్తే Pro చాలు. వేరే దేశాలకి కూడా అమ్మాలంటే Advance."
+        return (
+            f"Pro లోనే online store, shop billing, delivery ఇంకా coupons అన్నీ వస్తాయి {hon}. "
+            "Advance లో extra గా వేరే దేశాల నుంచి orders, offer notifications ఉంటాయి, India లో sell చేస్తే Pro సరిపోతుంది."
+        )
+
+    if asks_trial:
+        if language == "English":
+            return f"We offer a fifteen days free trial with no card needed and up to twenty-five products, with five percent commission on trial sales{en_q_hon}. Paid Pro and Advance plans have no commission."
+        if language == "Hindi":
+            return f"Fifteen days का free trial है {hi_hon}, card नहीं चाहिए, twenty-five products तक रख सकते हैं, बस trial में five percent commission रहेगा। Pro और Advance में कोई commission नहीं है।"
+        return f"Fifteen days free trial ఉంది {hon}, card అవసరం లేదు, twenty-five products వరకు పెట్టుకోవచ్చు, కాకపోతే trial లో five percent commission ఉంటుంది. Pro ఇంకా Advance paid plans లో commission ఉండదు."
 
     if any(k in low for k in ("price", "pricing", "cost", "charges", "rate", "fee", "ఎంత", "రేటు", "ధర", "कितना", "प्राइस")) or asks_features:
-        if (has_pro and has_adv) or (
-            any(k in low for k in ("which features", "what features", "ఏ features", "features ఉంటాయి", "తేడా", "difference"))
-            and (has_pro or has_adv or "plan" in low)
-        ):
+        if (has_pro or has_adv) and any(k in low for k in ("which features", "what features", "ఏ features", "features ఉంటాయి")):
             if language == "English":
-                return f"Features vary a little depending on the plan{en_q_hon}, so I will show you the exact right fit for your business in the demo."
+                return f"I will show you the exact features for your business in the demo{en_q_hon}."
             if language == "Hindi":
-                return f"Plan के हिसाब से features थोड़े बदलते हैं {hi_hon}, demo में आपके business के लिए सही plan दिखा दूँगा।"
-            return f"Plan బట్టి features కొంచెం మారుతాయి {hon}, demo లో మీ business కి ఏ plan సరిపోతుందో exact గా చూపిస్తా."
+                return f"Demo में आपके business के हिसाब से exact दिखा दूँगी {hi_hon}।"
+            return f"Demo లో exact గా చూపిస్తా {hon}."
 
-    if asks_features and not asks_price:
-        return _build_tailored_features_reply(profile, language=language, honorific=hon)
+    asks_plain_feature_topic = (
+        not asks_price
+        and not asks_diff
+        and (
+            asks_features
+            or any(
+                k in low
+                for k in (
+                    "pos", "billing", "shiprocket", "courier", "delivery", "parcel",
+                    "inventory", "stock", "coupon", "discount", "abandoned", "cart",
+                    "dashboard", "payment", "బిల్లింగ్", "డెలివరీ", "స్టాక్",
+                )
+            )
+        )
+    )
+    if asks_plain_feature_topic:
+        if profile and (profile.get("business_type") or profile.get("sales_channels") or profile.get("has_physical_shop")):
+            return _build_tailored_features_reply(profile, language=language, honorific=hon, query=clean, call_memory=call_memory)
+        if asks_features:
+            return None
+        return _build_tailored_features_reply(profile or {}, language=language, honorific=hon, query=clean, call_memory=call_memory)
 
     if asks_price:
-        if (has_pro or (not has_adv and not has_intl and not any(k in low for k in ("plans", "packages", "all", "list")))) and not has_adv and not has_intl:
-            if language == "English":
-                return "Pro plan is one thousand nine hundred ninety-nine rupees a year, sir, which works out to just about one sixty-seven rupees a month."
-            if language == "Hindi":
-                return f"Pro plan साल का one thousand nine hundred ninety-nine rupees है {hi_hon}, यानी महीने का लगभग one sixty-seven rupees मात्र।"
-            return f"Pro plan సంవత్సరానికి one thousand nine hundred ninety-nine rupees {hon}, అంటే నెలకి దాదాపు one sixty-seven rupees మాత్రమే."
-        if has_adv and not has_pro and not has_intl:
-            if language == "English":
-                return f"Advance plan is two thousand nine hundred ninety-nine rupees a year{en_q_hon}."
-            if language == "Hindi":
-                return f"Advance plan साल का two thousand nine hundred ninety-nine rupees है {hi_hon}।"
-            return f"Advance plan సంవత్సరానికి two thousand nine hundred ninety-nine rupees {hon}."
         if has_intl and not has_pro and not has_adv:
+            if intl_confirmed:
+                if language == "English":
+                    return f"International plan is nine thousand five hundred ninety-nine rupees per year for INR and USD multi-currency selling{en_q_hon}."
+                if language == "Hindi":
+                    return f"International plan साल का nine thousand five hundred ninety-nine rupees है, INR और USD multi-currency selling के लिए।"
+                return f"International plan సంవత్సరానికి nine thousand five hundred ninety-nine rupees {hon}, INR ఇంకా USD లో sell చేయడానికి."
             if language == "English":
-                return f"International plan is nine thousand five hundred ninety-nine rupees a year for multi-currency selling{en_q_hon}."
-            if language == "Hindi":
-                return f"International plan साल का nine thousand five hundred ninety-nine rupees है, multi-currency के लिए।"
-            return f"International plan సంవత్సరానికి nine thousand five hundred ninety-nine rupees {hon}, multi-currency selling కి వస్తుంది."
-        if any(k in low for k in ("plans", "pricing", "packages", "all", "list", "plan ఎంత", "plans ఏంటి")):
-            if language == "English":
-                return f"Annual plans are Pro one thousand nine hundred ninety-nine rupees, Advance two thousand nine hundred ninety-nine rupees, and International nine thousand five hundred ninety-nine rupees{en_q_hon}."
-            if language == "Hindi":
-                return f"Plans साल के Pro one thousand nine hundred ninety-nine, Advance two thousand nine hundred ninety-nine और International nine thousand five hundred ninety-nine rupees हैं {hi_hon}।"
-            return f"Pro సంవత్సరానికి one thousand nine hundred ninety-nine rupees, Advance two thousand nine hundred ninety-nine, International nine thousand five hundred ninety-nine rupees {hon}."
+                return f"Advance plan covers international orders along with all Pro features for two thousand nine hundred ninety-nine rupees a year{en_q_hon}. I will show exact setup in the demo."
+            return f"వేరే దేశాల నుంచి orders కోసం Advance plan ఉంది {hon}, సంవత్సరానికి two thousand nine hundred ninety-nine rupees. Demo లో exact గా చూపిస్తా."
+        if language == "English":
+            if "pricing" in answered_topics:
+                return f"Simple summary{en_q_hon}: Pro is one thousand nine hundred ninety-nine rupees a year, and Advance is two thousand nine hundred ninety-nine."
+            if call_memory is not None and "pricing" not in answered_topics:
+                call_memory.setdefault("answered_topics", []).append("pricing")
+            return (
+                f"Pro plan is one thousand nine hundred ninety-nine rupees a year{en_q_hon}, about one sixty-seven a month. "
+                "For a larger business, Advance is two thousand nine hundred ninety-nine."
+            )
+        if language == "Hindi":
+            if "pricing" in answered_topics:
+                return f"सीधे शब्दों में {hi_hon}, Pro साल का one thousand nine hundred ninety-nine rupees और Advance two thousand nine hundred ninety-nine।"
+            if call_memory is not None and "pricing" not in answered_topics:
+                call_memory.setdefault("answered_topics", []).append("pricing")
+            return (
+                f"Pro plan साल का one thousand nine hundred ninety-nine rupees है {hi_hon}, यानी महीने का करीब one sixty-seven। "
+                "बड़े business के लिए Advance two thousand nine hundred ninety-nine है।"
+            )
+        if "pricing" in answered_topics:
+            return f"Simple గా చెప్పాలంటే {hon}, Pro సంవత్సరానికి one thousand nine hundred ninety-nine rupees, Advance two thousand nine hundred ninety-nine."
+        if call_memory is not None and "pricing" not in answered_topics:
+            call_memory.setdefault("answered_topics", []).append("pricing")
+        return (
+            f"Pro plan సంవత్సరానికి one thousand nine hundred ninety-nine rupees {hon}, అంటే నెలకి దాదాపు one sixty-seven. "
+            "Business పెద్దదైతే Advance two thousand nine hundred ninety-nine."
+        )
     return None
 
 
@@ -1809,8 +2082,10 @@ def _build_tailored_features_reply(
     *,
     language: str,
     honorific: str,
+    query: str = "",
+    call_memory: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Build concrete 2-3 sentence feature answer tailored to customer's business without jargon or digits."""
+    """Build simple, benefit-first 2-4 sentence explanations without jargon (never bare POS/dashboard/inventory/variants/integration)."""
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
     hi_hon = hon if hon in {"sir", "madam"} else "जी"
     en_tail = f" {hon}" if hon in {"sir", "madam"} else ""
@@ -1818,49 +2093,97 @@ def _build_tailored_features_reply(
     biz = str(prof.get("business_type") or "").lower()
     channels = [str(c).lower() for c in (prof.get("sales_channels") or [])]
     has_shop = bool(prof.get("has_physical_shop") or prof.get("needs_pos") or "shop" in channels)
+    q_low = (query or "").lower()
+    already_said_money = bool(
+        call_memory
+        and (
+            call_memory.get("no_website_pitched")
+            or any("bank account కే వస్తుంది" in str(s) for s in (call_memory.get("used_sentences") or []))
+        )
+    )
 
     if language == "English":
+        if any(k in q_low for k in ("pos", "billing", "bill", "gst")):
+            return f"For customers who walk into your shop and buy offline, you can generate bills in this same app{en_tail}. You can accept cash, card, or UPI, and see all shop and online orders on one screen on your phone."
+        if any(k in q_low for k in ("delivery", "shipping", "courier", "shiprocket", "shipmozo")):
+            return f"When an order comes in, you can book courier delivery right from here{en_tail}, and track where the parcel is."
+        if any(k in q_low for k in ("stock", "inventory", "స్టాక్")):
+            return f"You can see right inside the app how much stock is left for every item{en_tail}."
+        if any(k in q_low for k in ("abandoned", "cart")):
+            return f"If someone selects items on your website and leaves without ordering, you can see their phone number and call them to take the order{en_tail}."
         if "jewel" in biz:
-            s1 = f"For your jewellery store{en_tail}, you can add up to ten photos plus product videos organized neatly by categories like rings, chains, and earrings."
-        elif any(k in biz for k in ("veg", "fruit", "grocery", "kirana")):
-            s1 = f"For vegetables and grocery{en_tail}, you get weight variants like five hundred grams and one kg with separate prices and stock, plus all daily orders in one dashboard."
-        elif any(k in biz for k in ("cloth", "saree", "apparel", "footwear")):
-            s1 = f"For clothing and footwear{en_tail}, you get size variants with their own stock, categories, and offer coupons."
-        else:
-            s1 = f"With MyShopzzy{en_tail}, customers browse your branded website and place direct orders into one dashboard instead of messy chats."
-        parts = [s1]
-        if has_shop:
-            parts.append("If you have a shop, POS billing handles cash, card, UPI, and GST bills synced with online orders.")
-        elif "instagram" in channels or "whatsapp" in channels:
-            parts.append("You also see abandoned-cart details for easy follow-up and Shiprocket delivery tracking.")
-        else:
-            parts.append("You get Shiprocket and Shipmozo delivery tracking, bulk Excel upload, and coupons.")
-        return " ".join(parts[:3])
+            return f"For your jewellery shop{en_tail}, you can put rings and chains in separate categories with up to ten photos and videos each. When customers pay online, money comes directly to your bank account."
+        if any(k in biz for k in ("veg", "fruit", "grocery", "kirana")):
+            return f"You can set one rate for half kg tomatoes and another rate for one kg on your website{en_tail}. All orders and sales appear on one screen on your phone, and customer online payments come directly to your account."
+        if any(k in biz for k in ("cloth", "saree", "apparel", "footwear")):
+            return f"You can list your clothes with separate rates for S, M, and L sizes{en_tail}. You can offer discount codes, and view all orders and sales on one screen on your phone."
+        return f"Your customers see your products on your website and order directly{en_tail}. You can view all orders and sales on one screen on your phone, and money from online payments comes straight to your account."
 
     if language == "Hindi":
-        if "jewel" in biz:
-            return f"Jewellery के लिए हर product में ten photos और videos, categories और branded website मिलती है {hi_hon}। Delivery tracking और direct online orders एक dashboard में रहते हैं।"
-        return f"MyShopzzy में weight या size variants, direct order dashboard, और Shiprocket delivery tracking मिलता है {hi_hon}। Shop होने पर POS billing से cash, card, UPI और GST बिल भी जुड़ जाते हैं।"
+        if any(k in q_low for k in ("pos", "billing", "bill", "gst")):
+            return f"दुकान पर आकर खरीदने वाले customers का bill भी आप इसी app से बना सकते हैं {hi_hon}। Phone की एक screen पर ही सारे orders और sales दिख जाते हैं।"
+        return f"Website पर आप half kg और one kg या अलग-अलग sizes के rate रख सकते हैं {hi_hon}। एक screen पर ही सारे orders दिखते हैं और online payment का पैसा सीधे आपके account में आता है।"
 
-    # Telugu / Tenglish (default)
+    # Telugu / Tenglish (exact plain-word action sentences, zero unexplained jargon)
+    if any(k in q_low for k in ("pos", "billing", "bill", "బిల్")):
+        return (
+            f"మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు {hon}. "
+            f"మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon}."
+        )
+    if any(k in q_low for k in ("delivery", "shipping", "courier", "shiprocket", "shipmozo", "డెలివరీ")):
+        return (
+            f"Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు {hon}, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు. "
+            f"Customer కి order status కూడా automatic గా వెళ్తుంది."
+        )
+    if any(k in q_low for k in ("stock", "inventory", "స్టాక్")):
+        return f"ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది {hon}."
+    if any(k in q_low for k in ("abandoned", "cart")):
+        return f"Website లో items select చేసి order చేయకుండా వెళ్ళిపోయినవాళ్ళ number కనిపిస్తుంది {hon}, call చేసి order తీసుకోవచ్చు."
+    if any(k in q_low for k in ("coupon", "discount", "offer")):
+        return f"Offers కోసం discount codes ఇవ్వొచ్చు {hon}."
+    if any(k in q_low for k in ("bulk", "excel", "upload", "add", "యాడ్")):
+        return f"వందల products ఉంటే ఒక Excel sheet లో పెట్టి ఒకేసారి upload చేయొచ్చు {hon}. ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది."
     if "jewel" in biz:
-        s1 = f"మీ jewellery store కోసం ఒక్కో product కి ten photos ఇంకా product videos పెట్టుకోవచ్చు {hon}."
-        s2 = "Rings, chains, earrings లాంటి categories తో branded website వస్తుంది, customers లో trust పెరుగుతుంది."
-    elif any(k in biz for k in ("veg", "fruit", "grocery", "kirana")):
-        s1 = f"మీ vegetables business కోసం five hundred grams, one kg లాంటి weight variants, వాటికి separate price ఇంకా stock పెట్టుకోవచ్చు {hon}."
-        s2 = "రోజూ వచ్చే orders అన్నీ WhatsApp లో వెతకకుండా ఒకే dashboard లో కనిపిస్తాయి, Shiprocket ద్వారా delivery కూడా ఉంటుంది."
-    elif any(k in biz for k in ("cloth", "saree", "apparel", "footwear")):
-        s1 = f"మీ clothing business కోసం S, M, L, XL size variants, categories ఇంకా offer coupons పెట్టుకోవచ్చు {hon}."
-        s2 = "Customers direct గా website లో order చేస్తారు, delivery tracking కూడా సులభంగా ఉంటుంది."
-    else:
-        s1 = f"మీ website లో customers direct గా products చూసి order, payment చేయొచ్చు {hon}, అన్ని orders ఒకే dashboard లో వస్తాయి."
-        s2 = "Delivery కోసం Shiprocket, Shipmozo tracking ఇంకా coupons లాంటి tools అన్నీ ఉంటాయి."
+        extra_jwl = (
+            f"Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు {hon}, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు."
+            if already_said_money
+            else _money_no_commission_line(hon)
+        )
+        return (
+            f"మీ jewellery shop లో rings, chains లాంటి items అన్నీ photos ఇంకా videos తో website లో పెట్టొచ్చు {hon}. "
+            + extra_jwl
+            + f" మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon}."
+        )
+    if any(k in biz for k in ("veg", "fruit", "grocery", "kirana")):
+        extra_veg = (
+            f"Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు {hon}, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు."
+            if already_said_money
+            else _money_no_commission_line(hon)
+        )
+        return (
+            f"Tomatoes half kg కి ఒక rate, one kg కి ఒక rate పెట్టొచ్చు {hon}. "
+            f"మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon}, ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది. "
+            + extra_veg
+        )
+    if any(k in biz for k in ("cloth", "saree", "apparel", "footwear")):
+        extra_cloth = "" if already_said_money else (" " + _money_no_commission_line(hon))
+        return (
+            f"మీ clothing shop లో S, M, L size కి వేరు వేరు rate పెట్టొచ్చు {hon}. "
+            f"Offers కోసం discount codes ఇవ్వొచ్చు {hon}, Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు."
+            + extra_cloth
+        )
 
-    parts = [s1, s2]
+    parts = [
+        f"మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon}, ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది.",
+    ]
+    if not already_said_money:
+        parts.append(_money_no_commission_line(hon))
     if has_shop:
-        parts.append("Shop ఉంటే POS billing లో GST bill, cash, card, UPI అన్నీ ఇదే dashboard లో manage అవుతాయి.")
-    elif any(c in channels for c in ("instagram", "whatsapp")) and "jewel" not in biz:
-        parts.append("ఎవరైనా order మధ్యలో ఆపేస్తే abandoned-cart details కూడా కనిపిస్తాయి, follow-up easy అవుతుంది.")
+        parts.append(f"మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు {hon}.")
+    elif any(c in channels for c in ("instagram", "whatsapp")):
+        parts.append(f"Website లో items select చేసి order చేయకుండా వెళ్ళిపోయినవాళ్ళ number కనిపిస్తుంది {hon}, call చేసి order తీసుకోవచ్చు.")
+    else:
+        parts.append(f"Offers కోసం discount codes ఇవ్వొచ్చు {hon}, Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు.")
     return " ".join(parts[:3])
 
 
@@ -1870,35 +2193,101 @@ def _match_section4_rule_reply(
     profile: Optional[Dict[str, Any]],
     language: str,
     honorific: str,
+    call_memory: Optional[Dict[str, Any]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Return exact Section 4 reply tuple (stage_label, reply) for objections, AI disclosure, or Pro-plan-diff queries."""
     clean = (query or "").strip()
-    low = clean.lower()
+    low = _normalize_stt_plan_aliases(clean.lower())
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
     hi_hon = hon if hon in {"sir", "madam"} else "जी"
     en_tail = f", {hon}" if hon in {"sir", "madam"} else ""
+    answered_topics = set((call_memory or {}).get("answered_topics") or [])
 
     if any(p in low for p in _AI_IDENTITY_PHRASES):
         if language == "English":
             return ("AI_IDENTITY_DISCLOSURE", f"I am MyShopzzy's AI assistant{en_tail}. If you'd like, I can arrange a call with someone from our team.")
         if language == "Hindi":
-            return ("AI_IDENTITY_DISCLOSURE", f"मैं MyShopzzy का AI assistant हूँ {hi_hon}। चाहें तो हमारी team से किसी के साथ call arrange कर दूँगा।")
+            return ("AI_IDENTITY_DISCLOSURE", f"मैं MyShopzzy का AI assistant हूँ {hi_hon}। चाहें तो हमारी team से किसी के साथ call arrange कर दूँगी।")
         return ("AI_IDENTITY_DISCLOSURE", f"నేను MyShopzzy AI assistant ని {hon}. కావాలంటే మా team నుంచి ఒకరితో call arrange చేస్తా.")
 
+    _unlisted_plan_feats = ("employee permission", "employee", "permissions", "erp", "crm", "loyalty", "whatsapp bot", "ai ", "ai chatbot", "tally", "shipmozo", "multi-branch", "franchise")
+    if (re.search(r"\b(?:pro|advance)\b|ప్రో|అడ్వాన్స్|plan", low)) and any(uf in low for uf in _unlisted_plan_feats):
+        if language == "English":
+            return ("PLAN_FEATURE_UNKNOWN", f"I will show you the exact details in the demo{en_tail}.")
+        if language == "Hindi":
+            return ("PLAN_FEATURE_UNKNOWN", f"Demo में exact दिखा दूँगी {hi_hon}।")
+        return ("PLAN_FEATURE_UNKNOWN", f"Demo లో exact గా చూపిస్తా {hon}.")
+
+    if any(k in low for k in ("difference", "diff", "తేడా", "compare", "फर्क", "अंतर")) or (
+        re.search(r"\bpro\b|ప్రో", low) and re.search(r"\badvance\b|అడ్వాన్స్", low)
+    ):
+        is_repeat_diff = "plan_difference" in answered_topics
+        if call_memory is not None and "plan_difference" not in answered_topics:
+            call_memory.setdefault("answered_topics", []).append("plan_difference")
+        if language == "English":
+            prefix = "Sir, " if hon == "sir" else ("Madam, " if hon == "madam" else "")
+            if is_repeat_diff:
+                return (
+                    "PLAN_DIFFERENCE",
+                    f"To keep it simple{en_tail}, Pro is enough if you sell in India. Advance adds international orders.",
+                )
+            return (
+                "PLAN_DIFFERENCE",
+                f"{prefix}Pro covers online store, shop billing, delivery, and coupons. "
+                f"Advance adds international orders and offer notifications, so Pro is enough in India{en_tail}.",
+            )
+        if language == "Hindi":
+            if is_repeat_diff:
+                return (
+                    "PLAN_DIFFERENCE",
+                    f"सीधे शब्दों में कहें तो {hi_hon}, India में sell करना है तो Pro काफी है। विदेश के orders के लिए Advance।",
+                )
+            return (
+                "PLAN_DIFFERENCE",
+                f"{hi_hon}, Pro में online store, shop billing, delivery और coupons सब हैं। "
+                "Advance में extra सिर्फ international orders और offer notifications मिलते हैं, India के लिए Pro काफी है।",
+            )
+        if is_repeat_diff:
+            return (
+                "PLAN_DIFFERENCE",
+                f"Simple గా చెప్పాలంటే {hon}, India లో sell చేస్తే Pro చాలు. వేరే దేశాలకి కూడా అమ్మాలంటే Advance.",
+            )
+        return (
+            "PLAN_DIFFERENCE",
+            f"Pro లోనే online store, shop billing, delivery ఇంకా coupons అన్నీ వస్తాయి {hon}. "
+            "Advance లో extra గా వేరే దేశాల నుంచి orders, offer notifications ఉంటాయి, India లో sell చేస్తే Pro సరిపోతుంది.",
+        )
+
+    if any(k in low for k in ("free trial", "trial", "ట్రయల్", "ट्रायल")):
+        if language == "English":
+            return (
+                "FREE_TRIAL_INFO",
+                f"We offer a fifteen days free trial with no card needed and up to twenty-five products, with five percent commission on trial sales{en_tail}. Paid Pro and Advance plans have no commission.",
+            )
+        if language == "Hindi":
+            return (
+                "FREE_TRIAL_INFO",
+                f"Fifteen days का free trial है {hi_hon}, card नहीं चाहिए, twenty-five products तक रख सकते हैं, बस trial में five percent commission रहेगा। Pro और Advance में कोई commission नहीं है।",
+            )
+        return (
+            "FREE_TRIAL_INFO",
+            f"Fifteen days free trial ఉంది {hon}, card అవసరం లేదు, twenty-five products వరకు పెట్టుకోవచ్చు, కాకపోతే trial లో five percent commission ఉంటుంది. Pro ఇంకా Advance plans లో మాత్రం commission ఉండదు {hon}.",
+        )
+
     if ("pro" in low or "advance" in low) and any(
-        k in low for k in ("which features", "what features", "ఏ features", "features ఉంటాయి", "తేడా", "difference", "in the pro", "pro లో")
+        k in low for k in ("which features", "what features", "ఏ features", "features ఉంటాయి", "in the pro", "pro లో", "advance లో")
     ):
         if language == "English":
-            return ("PLAN_FEATURES_UNSPECIFIED", f"Features vary slightly by plan{en_tail}. During the demo, I will show you the exact right plan for your business.")
+            return ("PLAN_FEATURES_UNSPECIFIED", f"I will show you exact plan details in the demo{en_tail}.")
         if language == "Hindi":
-            return ("PLAN_FEATURES_UNSPECIFIED", f"Plan के हिसाब से features थोड़े बदलते हैं {hi_hon}। Demo में आपके business के लिए सही plan दिखा दूँगा।")
-        return ("PLAN_FEATURES_UNSPECIFIED", f"Plan బట్టి features కొంచెం మారుతాయి {hon}, demo లో మీ business కి ఏ plan సరిపోతుందో exact గా చూపిస్తా.")
+            return ("PLAN_FEATURES_UNSPECIFIED", f"Demo में exact दिखा दूँगी {hi_hon}।")
+        return ("PLAN_FEATURES_UNSPECIFIED", f"Demo లో exact గా చూపిస్తా {hon}.")
 
     if any(k in low for k in ("price ఎక్కువ", "costly", "expensive", "రేటు ఎక్కువ", "too high", "too expensive", "మరీ ఎక్కువ")):
         if language == "English":
             return ("OBJECTION_PRICE", f"I understand{en_tail}. Pro works out to less than six rupees a day. Have a look at the demo once and decide.")
         if language == "Hindi":
-            return ("OBJECTION_PRICE", f"समझ सकता हूँ {hi_hon}। Pro दिन के छह रुपये से भी कम पड़ता है। एक बार demo देखकर decide कीजिए।")
+            return ("OBJECTION_PRICE", f"समझ सकती हूँ {hi_hon}। Pro दिन के छह रुपये से भी कम पड़ता है। एक बार demo देखकर decide कीजिए।")
         return ("OBJECTION_PRICE", f"అర్థమైంది {hon}. Pro అయితే రోజుకి ఆరు rupees కంటే తక్కువే. ఒకసారి demo చూసి decide చేయండి.")
 
     if ("instagram" in low or "whatsapp" in low) and any(k in low for k in ("చాలు", "enough", "కాదు", "అవసరం లేదు", "sufficient")):
@@ -1922,19 +2311,60 @@ def _match_section4_rule_reply(
             return ("OBJECTION_GUARANTEE", f"Sales की guarantee नहीं दे सकते {hi_hon}, वह products और marketing पर निर्भर करता है। पर online selling के सारे tools मिलेंगे।")
         return ("OBJECTION_GUARANTEE", f"Sales guarantee ఇవ్వలేం {hon}, అది products, marketing బట్టి ఉంటుంది. కానీ online selling కి కావాల్సిన tools అన్నీ ఉంటాయి.")
 
-    if any(k in low for k in ("no commission", "zero commission", "commission", "కమీషన్")) and any(
-        k in low for k in ("ఉంటుందా", "ఎంత", "percentage", "charges", "extra")
+    if any(k in low for k in ("gateway", "razorpay", "stripe", "cashfree", "payu")) and any(
+        k in low for k in ("ఏది", "ఏవి", "which", "support", "name", "list")
     ):
+        if language == "English":
+            return (
+                "PAYMENT_GATEWAY_WHICH",
+                f"You can connect your own payment gateway{en_tail}, and money comes directly to your bank account. I will confirm the exact supported gateways for you in the demo.",
+            )
+        if language == "Hindi":
+            return (
+                "PAYMENT_GATEWAY_WHICH",
+                f"आप अपना खुद का payment gateway connect कर सकते हैं {hi_hon}। कौन से exact gateways supported हैं वो मैं confirm करके demo में बता दूँगा।",
+            )
+        return (
+            "PAYMENT_GATEWAY_WHICH",
+            f"మీ own payment gateway connect చేసుకోవచ్చు {hon}. {_money_no_commission_line(hon)} Exact గా ఏ gateways ఉంటాయో demo లో చెప్తా {hon}.",
+        )
+
+    if any(k in low for k in ("commission", "కమీషన్")) and any(k in low for k in ("ఉంటుందా", "ఉందా", "ఉంటాయా", "ఎంత", "percentage", "trial")):
         claims = load_sales_claims()
-        if not bool((claims.get("no_commission") or {}).get("confirmed", False)):
-            if bool((claims.get("gateway_note") or {}).get("confirmed", True)):
-                if language == "English":
-                    return ("UNKNOWN_COMMISSION_SAFE", f"Payment gateway charges depend on the gateway, and our team will share exact commission details{en_tail}.")
-                return ("UNKNOWN_COMMISSION_SAFE", f"ఆ విషయం నేను guess చేసి చెప్పను {hon}. Payment gateway charges మాత్రం gateway బట్టి ఉండొచ్చు, మా team exact గా చెప్తారు.")
-        elif bool((claims.get("gateway_note") or {}).get("confirmed", True)):
+        has_comm = bool((claims.get("no_commission") or {}).get("confirmed", False))
+        has_gw = bool((claims.get("gateway_note") or {}).get("confirmed", True))
+        if has_comm and has_gw:
             return (
                 "CONFIRMED_NO_COMMISSION",
-                f"{claims['no_commission']['text']}. {claims['gateway_note']['text']}",
+                f"{_money_no_commission_line(hon)} Fifteen days free trial లో మాత్రం five percent commission ఉంటుంది. {claims['gateway_note']['text']}",
+            )
+        if has_gw:
+            return ("CONFIRMED_GATEWAY_NOTE", claims["gateway_note"]["text"])
+
+    if any(k in low for k in ("gateway", "payment charges", "hidden charges", "extra charges", "extra fee", "కమీషన్", "commission", "no commission", "zero commission")) and any(
+        k in low for k in ("ఉంటుందా", "ఉంటాయా", "ఎంత", "percentage", "charges", "charge", "extra", "fee", "gateway", "commission")
+    ):
+        claims = load_sales_claims()
+        has_comm = bool((claims.get("no_commission") or {}).get("confirmed", False))
+        has_gw = bool((claims.get("gateway_note") or {}).get("confirmed", True))
+        if has_comm and has_gw:
+            if "gateway" in low or "extra" in low or "charges" in low:
+                return ("CONFIRMED_GATEWAY_NOTE", f"{_money_no_commission_line(hon)} {claims['gateway_note']['text']}")
+            return ("CONFIRMED_NO_COMMISSION", f"{_money_no_commission_line(hon)} {claims['gateway_note']['text']}")
+        if has_gw:
+            return ("CONFIRMED_GATEWAY_NOTE", claims["gateway_note"]["text"])
+
+    if not ("?" in clean) and any(k in low for k in ("manage చేయ", "time పోతుంది", "కష్టం", "కష్టంగా", "problem", "hard to manage", "time consuming")) and not any(
+        w in low for w in ("price", "busy", "వద్దు", "interest")
+    ):
+        prof = profile or {}
+        if prof.get("has_website") == "no" and prof.get("business_type"):
+            biz_disp = _format_business_slot(prof.get("business_type"))
+            return (
+                "PAIN_POINT_SOLUTION",
+                f"అవును {hon}, కష్టమే! మా MyShopzzy లో మీ {biz_disp} కి website కొన్ని నిమిషాల్లోనే ready అవుతుంది. "
+                "Orders అన్నీ WhatsApp లో వెతకక్కర్లేదు, అన్నీ ఒకే screen లో కనిపిస్తాయి, ఎవరు order చేశారు, ఎంత, address అన్నీ. "
+                + _money_no_commission_line(hon),
             )
     return None
 
@@ -1989,6 +2419,8 @@ def _analyze_sales_discovery_state(
             "online store details గురించి call చేశా",
             "calling about your online store",
             "call చేశా",
+            f"{get_agent_name().lower()} మాట్లాడుతున్నా",
+            "మాట్లాడుతున్నా",
             "tarun మాట్లాడుతున్నా",
             "speaking with",
             "calling regarding that",
@@ -2026,10 +2458,11 @@ def _analyze_sales_discovery_state(
 
     opening_step_hint = ""
     if is_who_query:
+        agent_nm = get_agent_name()
         opening_step_hint = (
             "Caller asked who is calling. Answer in one short sentence matching their language: "
-            f"'MyShopzzy నుంచి Tarun మాట్లాడుతున్నా {hon}. మీరు website లో online store గురించి details ఇచ్చారు కదా, ఒక two minutes మాట్లాడొచ్చా {hon}?' "
-            f"(or in English: 'This is Tarun from MyShopzzy{',' + en_hon_tail if en_hon_tail else ''}. You shared details on our website—can we talk for two minutes{en_hon_tail}?')"
+            f"'MyShopzzy నుంచి {agent_nm} మాట్లాడుతున్నా {hon}. మీరు website లో online store గురించి details ఇచ్చారు కదా, ఒక two minutes మాట్లాడొచ్చా {hon}?' "
+            f"(or in English: 'This is {agent_nm} from MyShopzzy{',' + en_hon_tail if en_hon_tail else ''}. You shared details on our website—can we talk for two minutes{en_hon_tail}?')"
         )
     elif is_first_opening_ack or (has_opening_sent and not asked_two_minutes and prev_customer_count == 0 and is_short_confirm):
         opening_step_hint = (
@@ -2088,12 +2521,10 @@ def _analyze_sales_discovery_state(
         known_summary.append("challenges/needs shared")
 
     lower = combined.lower()
-    if any(k in lower for k in ("international", "usd", "dollar", "multi-currency", "abroad", "export", "overseas")):
-        plan_hint = "International Plan (₹9,599/year) for INR + USD multi-currency overseas selling"
-    elif any(k in lower for k in ("grow", "scale", "expand", "advanced", "pos", "both online and offline", "staff", "employee")):
-        plan_hint = "Pro (₹1,999/year) to start or Advance (₹2,999/year) for scaling—confirm exact Pro vs Advance diff via team if asked"
+    if any(k in lower for k in ("international", "usd", "dollar", "multi-currency", "abroad", "export", "overseas", "notification")):
+        plan_hint = "Advance Plan (₹2,999/year) — everything in Pro plus international orders and web push notifications, zero commission"
     else:
-        plan_hint = "Pro Plan (₹1,999/year, ~₹167/month) for launching smoothly online"
+        plan_hint = "Pro Plan (₹1,999/year, ~₹167/month) — unlimited products, POS billing, Shiprocket, coupons, zero commission"
 
     clean_cust = _extract_clean_customer_name(customer_name)
     return {
@@ -2111,16 +2542,190 @@ def _analyze_sales_discovery_state(
     }
 
 
-def _sanitize_voice_text_rules(text: str, *, honorific: str = "sir", language: Optional[str] = None) -> str:
-    """Enforce claims guard, zero digits/₹, banned phrase removal, brand/Telugu hygiene, and single honorific per sentence."""
+_FORBIDDEN_BARE_JARGON_RE = re.compile(
+    r"\b(?:POS|integration|integrations|inventory|dashboard|variants?)\b",
+    re.IGNORECASE,
+)
+
+_QUESTION_VERB_RE = re.compile(
+    r"(?:ఉందా|ఉన్నాయా|ఉన్నారా|ఉంటుందా|ఉంటుంది|ఉంటాయా|ఉంటాయి|ఉంటారా|ఉంటారు|ఉంటాము|వస్తాయి|వస్తుంటాయి|వస్తున్నాయి|"
+    r"చేస్తున్నారు|చేస్తున్నారా|చేయొచ్చు|చేయొచ్చా|చేస్తా|చేస్తాం|చేయమంటారా|చేస్తారు|చేశారు|"
+    r"చూపిస్తా|చూపిస్తారా|చూపించమంటారా|చూపించొచ్చా|చూస్తారా|చూడొచ్చు|చెప్తారా|చెప్పండి|చెప్పగలరా|"
+    r"తీసుకుంటున్నారు|తీసుకుంటారా|తీసుకోవచ్చా|పెట్టొచ్చు|పెట్టొచ్చా|అవుతుంది|అవుతుందా|కావాలి|కావాలా|"
+    r"కనిపిస్తుంది|పడతాయి|పడుతుందా|అమ్ముతారు|పోతుంది|రన్|మాట్లాడొచ్చా|గుర్తుందా|వీలవుతుందా|వినపడుతుందా|"
+    r"పడుతున్నారా|వెళ్తుందా|చేసుకుంటున్నారా|అయ్యిందా|పేరు\s+ఏంటి|"
+    r"\b(?:do|does|did|is|are|was|were|can|could|would|will|should|have|has|had|get|run|sell|want|need|take|show|call|help|hear|talk|speak|work)\b|"
+    r"हैं|है|करते|मिलते|बना|सकते|चाहिए|बताइए|रहे|चल|होगा|होगी)",
+    re.IGNORECASE,
+)
+
+
+def _sentence_has_plain_explanation(sent: str, term: str) -> bool:
+    low = (sent or "").lower()
+    t = term.lower()
+    if t == "pos":
+        return "bill generate చేయొచ్చు" in low or "generate bills" in low or "bill बना" in low
+    if t in {"integration", "integrations"}:
+        return ("book చేయొచ్చు" in low and "parcel" in low) or ("courier" in low and "track" in low)
+    if t == "inventory":
+        return ("stock" in low and ("కనిపిస్తుంది" in low or "app" in low or "left" in low))
+    if t == "dashboard":
+        return ("screen" in low and "orders" in low) or ("ఒకే screen లో" in low)
+    if t.startswith("variant"):
+        return ("rate" in low and ("half kg" in low or "one kg" in low or "size" in low)) or ("కి ఒక rate" in low)
+    return True
+
+
+def find_unexplained_jargon_terms(text: str) -> List[str]:
+    """Return bare jargon terms (POS, integration, inventory, dashboard, variants) lacking plain explanation in the same sentence."""
+    hits: List[str] = []
+    for sent in re.split(r"(?<=[.!?।])\s+", (text or "").strip()):
+        if not sent:
+            continue
+        for m in _FORBIDDEN_BARE_JARGON_RE.finditer(sent):
+            term = m.group(0)
+            if not _sentence_has_plain_explanation(sent, term):
+                hits.append(term)
+    return hits
+
+
+def explain_technical_jargon_in_plain_words(
+    text: str,
+    *,
+    honorific: str = "sir",
+    language: str = "Telugu",
+    profile: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Replace bare technical words (POS, dashboard, inventory, variants, integration, payment gateway, abandoned cart, shop billing) with plain spoken actions."""
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
+    biz = str((profile or {}).get("business_type") or "").lower()
+    if language != "Telugu":
+        out = re.sub(r"\bPOS\b(?:\s+billing)?", "app billing for walk-in shop customers", clean, flags=re.IGNORECASE)
+        out = re.sub(r"\bdashboard\b", "one screen on your phone for all orders and sales", out, flags=re.IGNORECASE)
+        out = re.sub(r"\binventory(?:\s+tracking)?\b", "stock count for every item in the app", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bvariants?\b", "separate prices by weight or size", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bintegrations?\b", "courier booking and tracking right here", out, flags=re.IGNORECASE)
+        return out
+
+    sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", clean) if s.strip()]
+    rewritten: List[str] = []
+    for sent in sents:
+        s_out = sent
+        low = s_out.lower()
+        # Only replace if the sentence contains jargon without already using the user-friendly action line
+        if re.search(r"\bPOS\b", s_out, re.IGNORECASE) and not _sentence_has_plain_explanation(s_out, "POS"):
+            if len(s_out.split()) <= 14:
+                s_out = f"మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు {hon}."
+            else:
+                s_out = re.sub(r"\bPOS(?:\s+billing)?\b", "shop కి offline గా వచ్చి కొనేవాళ్ళకి app లో bill generate చేయడం", s_out, flags=re.IGNORECASE)
+        if re.search(r"\bshop\s+billing\b", s_out, re.IGNORECASE):
+            s_out = re.sub(r"\bshop\s+billing\b", "offline గా వచ్చి కొనేవాళ్ళకి కూడా app లో bill generate చేయడం", s_out, flags=re.IGNORECASE)
+        if re.search(r"\bdashboard\b", s_out, re.IGNORECASE) and not _sentence_has_plain_explanation(s_out, "dashboard"):
+            s_out = re.sub(r"(?:ఒకే\s+)?dashboard(?:\s+లో(?:\s+కనిపిస్తాయి|\s+వస్తాయి)?)?", "మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు", s_out, flags=re.IGNORECASE)
+        if re.search(r"\binventory\b", s_out, re.IGNORECASE) and not _sentence_has_plain_explanation(s_out, "inventory"):
+            s_out = f"ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది {hon}." if len(s_out.split()) <= 12 else re.sub(r"\binventory(?:\s+tracking)?\b", "ఏ item ఎంత stock ఉందో చూడటం", s_out, flags=re.IGNORECASE)
+        if re.search(r"\bvariants?\b", s_out, re.IGNORECASE) and not _sentence_has_plain_explanation(s_out, "variants"):
+            if any(k in biz for k in ("cloth", "saree", "apparel")):
+                s_out = f"S, M, L sizes కి వేరు వేరు rate పెట్టొచ్చు {hon}."
+            else:
+                s_out = f"Tomatoes half kg కి ఒక rate, one kg కి ఒక rate పెట్టొచ్చు {hon}."
+        if re.search(r"\bintegrations?\b", s_out, re.IGNORECASE) and not _sentence_has_plain_explanation(s_out, "integration"):
+            s_out = f"Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు {hon}, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు."
+        if re.search(r"\babandoned\s+cart\b", s_out, re.IGNORECASE):
+            s_out = f"Website లో items select చేసి order చేయకుండా వెళ్ళిపోయినవాళ్ళ number కనిపిస్తుంది {hon}, call చేసి order తీసుకోవచ్చు."
+        if re.search(r"\bpayment\s+gateway\b", s_out, re.IGNORECASE) and "charges" not in low:
+            s_out = f"Customer online లో pay చేస్తే డబ్బు నేరుగా మీ account కి వస్తుంది {hon}."
+        rewritten.append(s_out.strip())
+    return re.sub(r"\s{2,}", " ", " ".join(rewritten)).strip()
+
+
+def find_incomplete_agent_questions(text: str) -> List[str]:
+    """Return any '?' sentence that is under 4 words or lacks a verb."""
+    bad: List[str] = []
+    for sent in re.split(r"(?<=[.!?।])\s+", (text or "").strip()):
+        s = sent.strip()
+        if "?" not in s:
+            continue
+        words = [w for w in re.sub(r"[?!.,।]", " ", s).split() if w]
+        if len(words) < 4 or not _QUESTION_VERB_RE.search(s):
+            bad.append(s)
+    return bad
+
+
+def ensure_complete_agent_questions(
+    text: str,
+    *,
+    honorific: str = "sir",
+    language: str = "Telugu",
+) -> str:
+    """Expand any telegraphic question fragments into complete natural spoken sentences with a verb."""
+    clean = (text or "").strip()
+    if not clean or "?" not in clean:
+        return clean
+    hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
+    sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", clean) if s.strip()]
+    fixed: List[str] = []
+    for s in sents:
+        if "?" not in s:
+            fixed.append(s)
+            continue
+        low = s.lower()
+        words = [w for w in re.sub(r"[?!.,।]", " ", s).split() if w]
+        if language == "Telugu":
+            if re.search(r"^(?:మరి\s+)?(?:రోజుకి|రోజూ)\s+ఎన్ని\s+orders\s*(?:sir|madam|అండి)?\s*\?$", s, re.IGNORECASE):
+                s = f"రోజుకి ఎన్ని orders వస్తుంటాయి {hon}?"
+            elif re.search(r"^(?:మీది\s+|మీరు\s+)?ఏ\s+business\s*(?:sir|madam|అండి)?\s*\?$", s, re.IGNORECASE):
+                s = f"మీరు ఏ business చేస్తున్నారు {hon}?"
+            elif re.search(r"^(?:మీకు\s+)?(?:ఇప్పటికే\s+)?(?:ఏమైనా\s+)?website\s+ఉందా\s*(?:sir|madam|అండి)?\s*\?$", s, re.IGNORECASE) and len(words) < 5:
+                s = f"మీకు ఇప్పటికే ఏమైనా website ఉందా {hon}?"
+            elif len(words) < 4 or not _QUESTION_VERB_RE.search(s):
+                if "time" in low or "రోజు" in low or "ఎప్పుడు" in low:
+                    s = f"మీకు ఏ time లో call చేస్తే వీలవుతుంది {hon}?"
+                elif "demo" in low:
+                    s = f"మీకు ఒకసారి free demo చూపించమంటారా {hon}?"
+                elif "order" in low:
+                    s = f"రోజుకి ఎన్ని orders వస్తుంటాయి {hon}?"
+                elif "business" in low or "shop" in low:
+                    s = f"మీరు ఏ business చేస్తున్నారు {hon}?"
+                elif "website" in low:
+                    s = f"మీకు ఇప్పటికే ఏమైనా website ఉందా {hon}?"
+                elif not _QUESTION_VERB_RE.search(s):
+                    stem = s.rstrip("? ").strip()
+                    s = f"{stem} గురించి చెప్తారా {hon}?"
+        elif len(words) < 4:
+            if "order" in low:
+                s = f"How many orders do you get daily{', ' + hon if hon in {'sir', 'madam'} else ''}?"
+            elif "website" in low:
+                s = f"Do you already have a website{', ' + hon if hon in {'sir', 'madam'} else ''}?"
+            elif "business" in low:
+                s = f"What kind of business do you run{', ' + hon if hon in {'sir', 'madam'} else ''}?"
+        fixed.append(s)
+    return re.sub(r"\s{2,}", " ", " ".join(fixed)).strip()
+
+
+def _sanitize_voice_text_rules(
+    text: str,
+    *,
+    honorific: str = "sir",
+    language: Optional[str] = None,
+    convert_all_digits: bool = True,
+) -> str:
+    """Enforce claims guard, zero digits/₹, banned phrase removal, English Latin loanwords, plain jargon, complete questions, and single honorific per sentence."""
     clean = re.sub(r"\s+", " ", (text or "").strip())
     if not clean:
         return ""
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
     from app.services.sarvam_tts_service import prepare_for_speech
 
-    clean = _scrub_unconfirmed_claims(clean)
-    clean = prepare_for_speech(clean, language=language or "Telugu", for_tts=False, convert_all_digits=True)
+    clean = _repair_broken_telugu(_scrub_unconfirmed_claims(clean))
+    clean = prepare_for_speech(clean, language=language or "Telugu", for_tts=False, convert_all_digits=convert_all_digits)
+    clean = explain_technical_jargon_in_plain_words(clean, honorific=hon, language=language or "Telugu")
+    clean = ensure_complete_agent_questions(clean, honorific=hon, language=language or "Telugu")
+    clean = re.sub(r"\bclothing\s*(?:&|and)\s*apparel\b", "clothing shop", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\bమీ\s+మీ\s+(shop|store|business)\b", r"మీ \1", clean, flags=re.IGNORECASE)
     clean = re.sub(r"నమస్కారం\s+అండి[!,.\s]*", f"Hello {hon}, ", clean)
     clean = re.sub(r"\b(?:web(?:site)?\s+visitor|web\s+voice\s+visitor)\b", "customer", clean, flags=re.IGNORECASE)
     # Strip stray unrelated scripts (e.g., Bengali/Tamil/etc.) while keeping ASCII, Telugu, Devanagari
@@ -2159,7 +2764,7 @@ _GLOBAL_STAGE4_REACTION_COUNTER = 0
 
 
 def _estimate_speech_seconds(text: str) -> float:
-    """Estimate spoken Tarun audio seconds (calibrates Telugu vs English tokens at pace=0.96)."""
+    """Estimate spoken Pooja audio seconds (calibrates Telugu vs English tokens at pace=1.0)."""
     clean = (text or "").strip()
     if not clean:
         return 0.0
@@ -2176,14 +2781,34 @@ def _estimate_speech_seconds(text: str) -> float:
     return round(total + sent_breaks * 0.35, 2)
 
 
-def extract_business_type_label(text: str) -> Tuple[str, str]:
-    """Return (crm_label, natural_spoken_phrase) extracted from customer business reply."""
+_INVALID_BUSINESS_SUBSTRS = (
+    "లో", "-లో", "website", "వెబ్", "offline", "online", "whatsapp", "instagram",
+    "orders", "డెలివరీ", "చూస్తా", "price", "demo", "లేదు", "ఏం", "ఉందా", "కాదు", "అవును", "హా", "order",
+    "మామూలే", "కదా", "అంతే", "ఏమో", "తెలీదు", "సరే", "ఓకే",
+)
+
+
+def _is_invalid_business_type(val: Optional[str]) -> bool:
+    """Return True if extracted business_type looks like channel/postposition text (e.g. 'offline లో and -లో')."""
+    raw = re.sub(r"\s+", " ", (val or "").strip())
+    if not raw or len(raw) <= 2:
+        return True
+    low = raw.lower()
+    if low in {"retail business", "shop", "store", "unknown", "none", "and"}:
+        return True
+    if re.search(r"(?:^|[\s\-])(?:లో|కి|కు|తో|గా)(?=$|[\s\-])|\band\b|\boffline\b|\bwebsite\b", low):
+        return True
+    return any(tok in low for tok in _INVALID_BUSINESS_SUBSTRS)
+
+
+def _extract_business_type_with_source(text: str) -> Tuple[str, str, bool]:
+    """Return (crm_label, natural_spoken_phrase, matched_known_category)."""
     clean = (text or "").strip()
     low = clean.lower()
     mapping = [
         (("vegetable", "vegetables", "veggies", "కూరగాయలు", "వెజిటబుల్", "వెజిటేబుల్స్", "సబ్జీ", "सब्जी"), ("Vegetables Shop", "vegetables")),
         (("fruit", "fruits", "పండ్లు"), ("Fruits Shop", "fruits")),
-        (("saree", "sarees", "boutique", "బట్టలు", "clothing", "clothes", "garment", "garments", "textile", "apparel", "fashion", "कपड़े"), ("Clothing & Apparel", "clothing")),
+        (("saree", "sarees", "boutique", "బట్టలు", "clothing", "clathing", "clothin", "clothes", "garment", "garments", "textile", "apparel", "fashion", "कपड़े"), ("Clothing & Apparel", "clothing")),
         (("kirana", "grocery", "groceries", "కిరాణా", "supermarket", "provision"), ("Grocery / Kirana", "kirana")),
         (("jewel", "jewellery", "jewelry", "1 gram", "gold", "బంగారం", "ज्वेलरी"), ("Jewellery Store", "jewellery")),
         (("bakery", "cake", "sweets", "sweet", "snacks"), ("Bakery & Sweets", "bakery")),
@@ -2196,18 +2821,50 @@ def extract_business_type_label(text: str) -> Tuple[str, str]:
     ]
     for kws, label_pair in mapping:
         if any(kw in low for kw in kws):
-            return label_pair
+            return label_pair[0], label_pair[1], True
     stripped = re.sub(
         r"^(?:మాది|నాది|మాకు|నాకు|మేము|నేను|our|my|i\s+run|we\s+run|we\s+have|it\s+is|a|an)\s+",
         "",
         clean,
         flags=re.IGNORECASE,
     )
-    stripped = re.sub(r"\b(?:అండి|sir|madam|చేస్తున్నాము|చేస్తున్నాం|ఉంది|shop|store|business)\b", "", stripped, flags=re.IGNORECASE)
-    short_phrase = " ".join(stripped.split()[:3]).strip(" .,!?")
-    label = short_phrase.title() if short_phrase else "Retail Business"
-    spoken = short_phrase.lower() if short_phrase else "మీ"
-    return label, spoken
+    stripped = re.sub(
+        r"(?:[\s\-–]*(?:లో|కి|కు|తో|గా)\b|\b(?:అండి|sir|madam|చేస్తున్నాము|చేస్తున్నాం|ఉంది|లేదు|లేదండి|ఏం|ఏమీ|website|వెబ్‌?సైట్|online|offline|and|through|via|by|instagram|whatsapp|price|demo|yes|no|ok|okay|shop|store|business)\b)",
+        " ",
+        stripped,
+        flags=re.IGNORECASE,
+    )
+    short_phrase = " ".join(stripped.split()[:3]).strip(" .,!?-")
+    if _is_invalid_business_type(short_phrase):
+        return ("Retail Business", "shop", False)
+    label = short_phrase.title()
+    spoken = short_phrase.lower()
+    return label, spoken, False
+
+
+def extract_business_type_label(text: str) -> Tuple[str, str]:
+    """Return (crm_label, natural_spoken_phrase) extracted from customer business reply."""
+    lbl, spoken, _matched = _extract_business_type_with_source(text)
+    return lbl, spoken
+
+
+def _format_business_slot(business_type: Optional[str]) -> str:
+    """Return a clean Telugu/English spoken business noun for pitch templates (fallback: 'shop')."""
+    raw_bt = str(business_type or "").strip()
+    low_bt = raw_bt.lower()
+    if _is_invalid_business_type(raw_bt) or low_bt in {"retail business", "shop", "store", "unknown", "none"}:
+        return "shop"
+    if "cloth" in low_bt or "saree" in low_bt or "apparel" in low_bt or "fashion" in low_bt:
+        return "clothing shop"
+    if "vegetable" in low_bt or "veggie" in low_bt:
+        return "vegetables shop"
+    if "jewel" in low_bt:
+        return "jewellery store"
+    if "grocery" in low_bt or "kirana" in low_bt:
+        return "grocery store"
+    if "fruit" in low_bt:
+        return "fruits shop"
+    return raw_bt.lower()
 
 
 def extract_website_platform(text: str) -> Optional[str]:
@@ -2416,7 +3073,7 @@ _BUYING_SIGNAL_RE = re.compile(
     r"(?:నచ్చింది|నచ్చిందండి|continue\s*(?:అవుదాం|అవుదామా|అవుతా|చేద్దాం|cheddam)|"
     r"(?:ఈ\s*(?:plan|ప్లాన్)|pro|advance|international|subscription|అది|ఇది)\s*(?:[A-Za-z\u0C00-\u0C7F]+\s+){0,2}(?:తీసుకుంటాను|తీసుకుంటా|తీసుకుందాం|కొంటాను|కొందాం)|"
     r"కొంటాను|కొందాం|start\s*(?:చేద్దాం|చేస్తా|cheddam)|"
-    r"(?:pro|advance|international)\s*(?:తో|plan\s*తో|కావాలి|చాలు)|"
+    r"(?:pro|advance|international)\s*(?:plan\s*)?(?:తో|okay|ok|సరే|అయితే\s*ok|కావాలి|చాలు)|"
     r"\b(?:go\s+ahead|want\s+to\s+buy|ready\s+to\s+buy|subscribe|take\s+(?:this|the|pro|advance)\s+plan|continue\s+with)\b|"
     r"अच्छा\s*लगा|लेना\s*है|खरीदना\s*है|शुरू\s*करते\s*हैं)",
     re.IGNORECASE,
@@ -2427,6 +3084,8 @@ def _is_buying_signal(text: str, *, call_state: Optional[Dict[str, Any]] = None)
     clean = (text or "").strip()
     low = clean.lower()
     if not clean:
+        return False
+    if "?" in clean or any(k in low for k in ("ఎంత", "price", "cost", "రేటు", "ధర", "difference", "తేడా", "which features", "features")):
         return False
     # Never misread 'WhatsApp ద్వారా orders తీసుకుంటాను' as buying a plan
     if any(k in low for k in ("whatsapp", "instagram", "orders", "ఆర్డర్", "ద్వారా", "through")) and not any(
@@ -2503,7 +3162,10 @@ def _quick_extract_profile_updates(
     text: str,
     existing: Optional[Dict[str, Any]] = None,
     *,
+    awaiting_business: bool = False,
     awaiting_website: bool = False,
+    awaiting_orders: bool = False,
+    awaiting_name: bool = False,
 ) -> Dict[str, Any]:
     """Zero-latency multilingual heuristic extractor capturing multiple facts from one customer sentence."""
     clean = (text or "").strip()
@@ -2512,25 +3174,52 @@ def _quick_extract_profile_updates(
     if not clean:
         return updates
 
-    m_name = re.search(
-        r"(?:నా\s*పేరు|పేరు|my\s+name\s+is|this\s+is|i\s+am)\s+([A-Za-z\u0C00-\u0C7F]{2,20})",
+    m_name_phrase = re.search(
+        r"(?:నా\s*పేరు|మంచి\s*పేరు|పేరు|my\s+name\s+is|this\s+is|i\s+am|i'm|call\s+me|నేను|मेरा\s+नाम)\s*[:.,\-–—\s]*\s*([A-Za-z\u0C00-\u0C7F\u0900-\u097F]{2,24})",
         clean,
         re.IGNORECASE,
     )
-    if m_name:
-        cand = m_name.group(1).strip()
-        if cand.lower() not in _GENERIC_CALLER_NAMES and cand.lower() not in {"tarun", "priya", "sir", "madam"}:
-            updates["name"] = cand
+    if m_name_phrase or awaiting_name or re.match(r"^\s*[A-Za-z\u0C00-\u0C7F]{2,20}\s+(?:sir|madam|గారు|అండి)\s*[.!?।]*$", clean, re.IGNORECASE):
+        cand_name = extract_clean_customer_name_from_utterance(clean)
+        if cand_name:
+            updates["name"] = cand_name
 
-    if _DISCOVERY_BUSINESS_RE.search(clean) or any(
-        k in low for k in ("shop ఉంది", "store ఉంది", "business ఉంది", "షాప్ ఉంది", "షాపు ఉంది")
+    # Only set business_type from the business question (with a real business phrase), a known category match, or an explicit business statement
+    biz_label, _, matched_cat = _extract_business_type_with_source(clean)
+    has_biz_signal = bool(
+        _DISCOVERY_BUSINESS_RE.search(clean)
+        or any(k in low for k in ("shop ఉంది", "store ఉంది", "business ఉంది", "షాప్ ఉంది", "షాపు ఉంది"))
+    )
+    is_explicit_biz_stmt = bool(
+        re.search(r"(?:^|\s)(?:మాది|నాది|our\s+business|my\s+business|we\s+run|i\s+run)\b", low)
+        or any(k in low for k in ("business చేస్తున్నా", "business ఉంది"))
+    )
+    looks_like_channel_reply = bool(
+        awaiting_orders
+        or (
+            any(k in low for k in ("offline", "whatsapp", "instagram", "through", "ద్వారా"))
+            and not matched_cat
+            and not is_explicit_biz_stmt
+        )
+    )
+    existing_bt = str((existing or {}).get("business_type") or "").strip()
+    has_valid_existing_bt = bool(existing_bt) and not _is_invalid_business_type(existing_bt) and existing_bt != "Retail Business"
+    if (
+        (matched_cat or (awaiting_business and has_biz_signal) or is_explicit_biz_stmt)
+        and not looks_like_channel_reply
+        and biz_label
+        and biz_label != "Retail Business"
+        and not _is_invalid_business_type(biz_label)
+        and not (
+            _DISCOVERY_WEBSITE_NO_RE.search(clean)
+            and not matched_cat
+        )
     ):
-        biz_label, _ = extract_business_type_label(clean)
-        if biz_label and biz_label != "Retail Business":
+        if not has_valid_existing_bt or matched_cat or is_explicit_biz_stmt or awaiting_business:
             updates["business_type"] = biz_label
 
-    if any(k in low for k in ("shop", "store", "dukaan", "dukan", "షాపు", "షాప్", "దుకాణం", "physical")):
-        if not ("online store" in low and "shop" not in low.replace("myshopzzy", "")):
+    if any(k in low for k in ("shop", "store", "dukaan", "dukan", "షాపు", "షాప్", "దుకాణం", "physical", "offline", "walk-in", "walk in", "counter")):
+        if not ("online store" in low and "shop" not in low.replace("myshopzzy", "") and "offline" not in low and "physical" not in low):
             updates["has_physical_shop"] = True
 
     m_city = _KNOWN_LOCATION_RE.search(clean)
@@ -2548,7 +3237,12 @@ def _quick_extract_profile_updates(
         and re.match(r"^\s*(?:లేదు|లేదండి|లేవు|లేవండి|కాదండి|కాదు|no+|nope|not\s+yet|नहीं)(?:$|\s|[,.\?!।])", clean, re.IGNORECASE)
     ):
         updates["has_website"] = "no"
-    elif _DISCOVERY_WEBSITE_YES_RE.search(clean):
+    elif _DISCOVERY_WEBSITE_YES_RE.search(clean) or (
+        awaiting_website
+        and re.match(r"^\s*(?:ఉంది|ఉందండి|అవును|అవునండి|yes+|yeah+|haan+|है)(?:$|\s|[,.\?!।])", clean, re.IGNORECASE)
+        and "shop" not in low
+        and "దుకాణం" not in low
+    ):
         updates["has_website"] = "yes"
 
     channels: List[str] = []
@@ -2559,8 +3253,9 @@ def _quick_extract_profile_updates(
     if any(
         k in low
         for k in (
-            "shop ఉంది", "shop లో", "store ఉంది", "store లో", "physical shop",
-            "walk-in", "walk in", "offline", "షాపు లో", "దుకాణంలో", "కిరాణా షాప్",
+            "shop ఉంది", "shop కూడా ఉంది", "shop లో", "store ఉంది", "store కూడా ఉంది", "store లో",
+            "physical shop", "walk-in", "walk in", "offline", "షాపు లో", "షాపు ఉంది",
+            "షాప్ ఉంది", "దుకాణంలో", "దుకాణం ఉంది", "కిరాణా షాప్",
         )
     ):
         channels.append("shop")
@@ -2569,13 +3264,19 @@ def _quick_extract_profile_updates(
     if channels:
         updates["sales_channels"] = list(dict.fromkeys(channels))
 
-    m_ord = re.search(r"\b(\d{1,5}\+?)\s*(?:orders?|ఆర్డర్లు)\b", low)
+    m_ord = re.search(r"\b(\d{1,5}\+?)\s*(?:orders?|ఆర్డర్లు|వరకు\s*orders?)\b", low)
+    if not m_ord and awaiting_orders:
+        m_ord = re.match(
+            r"^\s*(?:సుమారు|దాదాపు|around|about|approx(?:imately)?)?\s*(\d{1,5}\+?)\s*(?:వరకు|దాకా|అండి|sir|madam|orders?|రోజుకి)?\s*[.!?।]*$",
+            clean,
+            re.IGNORECASE,
+        )
     if m_ord:
         updates["orders_per_day"] = m_ord.group(1)
         updates["product_count"] = m_ord.group(1)
     else:
         for t_word, t_num in (("పది", "10"), ("ఇరవై", "20"), ("ముప్పై", "30"), ("నలభై", "40"), ("యాభై", "50"), ("అరవై", "60"), ("డెబ్బై", "70"), ("ఎనభై", "80"), ("తొంభై", "90"), ("వంద", "100")):
-            if t_word in low and any(w in low for w in ("order", "orders", "delivery", "deliveries", "రోజూ", "రోజు")):
+            if t_word in low and (awaiting_orders or any(w in low for w in ("order", "orders", "delivery", "deliveries", "రోజూ", "రోజు"))):
                 updates["orders_per_day"] = t_num
                 updates["product_count"] = t_num
                 break
@@ -2635,7 +3336,45 @@ _NON_PERSON_NAME_WORDS = {
     "fresh", "foods", "food", "online", "madi", "naadi", "nenu", "traders",
     "mart", "enterprises", "company", "myshopzzy", "customer", "visitor",
     "whatsapp", "instagram", "website", "kukatpally", "hyderabad", "telangana",
+    "sir", "madam", "my", "name", "is", "hello", "okay", "yes", "no",
+    "నా", "పేరు", "నేను", "మీ", "అని", "అండి", "గారు", "ఇది", "అది", "లేదు", "అవును", "హా",
 }
+
+
+def extract_clean_customer_name_from_utterance(text: str) -> Optional[str]:
+    """Strip Telugu/English/Hindi intro phrases, punctuation, and honorifics to return clean customer name."""
+    raw = re.sub(r"\s+", " ", (text or "").strip())
+    if not raw:
+        return None
+    m = re.search(
+        r"(?:నా\s*పేరు|మంచి\s*పేరు|పేరు|my\s+name\s+is|this\s+is|i\s+am|i'm|call\s+me|నేను|मेरा\s+नाम)\s*[:.,\-–—\s]+\s*([A-Za-z\u0C00-\u0C7F\u0900-\u097F]{2,24}(?:\s+[A-Za-z\u0C00-\u0C7F\u0900-\u097F]{2,24})?)",
+        raw,
+        re.IGNORECASE,
+    )
+    cand = m.group(1) if m else raw
+    cand = re.sub(
+        r"(?:(?<=^)|(?<=[\s.,!?।\-]))(?:నా\s*పేరు|మంచి\s*పేరు|పేరు|నేను|my\s+name\s+is|this\s+is|i\s+am|call\s+me|గారు|sir|madam|అండి|అని|జీ|ji)(?=$|[\s.,!?।\-])",
+        " ",
+        cand,
+        flags=re.IGNORECASE,
+    )
+    cand = re.sub(r"[.,!?।:;\"'`]+", " ", cand)
+    cand = re.sub(r"\s+", " ", cand).strip()
+    if not cand:
+        return None
+    tokens = [t for t in cand.split() if len(t) >= 2]
+    while tokens and tokens[0].lower() in _NON_PERSON_NAME_WORDS:
+        tokens.pop(0)
+    while tokens and tokens[-1].lower() in _NON_PERSON_NAME_WORDS:
+        tokens.pop()
+    if not (1 <= len(tokens) <= 2):
+        return None
+    cleaned = " ".join(tokens)
+    if not _is_plausible_person_name(cleaned):
+        return None
+    if cleaned.lower() in _GENERIC_CALLER_NAMES or cleaned.lower() in {get_agent_name().lower(), "pooja", "tarun", "priya", "sir", "madam", "కాదు", "లేదు", "number"}:
+        return None
+    return cleaned.title() if cleaned.isascii() else cleaned
 
 
 def _is_plausible_person_name(val: Any) -> bool:
@@ -2661,6 +3400,8 @@ def _merge_customer_profile(profile: Dict[str, Any], updates: Optional[Dict[str,
             val = val.strip()
         if val and str(val).lower() not in {"null", "none", "unknown", "n/a", ""}:
             if key == "name" and not _is_plausible_person_name(val):
+                continue
+            if key == "business_type" and _is_invalid_business_type(str(val)):
                 continue
             profile[key] = val
 
@@ -2811,21 +3552,21 @@ def _resolve_next_sales_goal(
         return (
             4,
             "GOAL_DISCOVER_WEBSITE",
-            f"GOAL (STEP 4): Business={biz}{loc_note}{ch_note}. React in 1 short phrase using their exact details, then ask ONLY whether they already have a website ('మీకు ఇప్పటికే ఏమైనా website ఉందా {hon}?'). STRICTLY NEVER re-ask business_type, location, or channels.",
+            f"GOAL (STEP 4): Business={_format_business_slot(biz)}{loc_note}{ch_note}. React in 1 short phrase ONLY about {_format_business_slot(biz)} (NEVER mention Instagram, WhatsApp, or channels the customer did not say; coming from our ad does NOT mean they sell on Instagram). Then ask ONLY: 'మీకు ఇప్పటికే ఏమైనా website ఉందా {hon}?' STRICTLY NEVER skip this website question and NEVER offer a demo yet.",
         )
 
     if hw == "yes" and not platform:
         return (
             5,
             "GOAL_DISCOVER_WEBSITE_PLATFORM",
-            f"GOAL (STEP 4 - WEBSITE PLATFORM): Business={biz} already has a website (DO NOT ask if they have a website). Ask ONLY which platform it is on and whether orders are coming well ({hon}).",
+            f"GOAL (STEP 4 - WEBSITE PLATFORM): Business={_format_business_slot(biz)} already has a website (DO NOT ask if they have a website). Ask ONLY which platform it is on and whether orders are coming well ({hon}).",
         )
 
     if hw == "no" and not channels:
         return (
             5,
             "GOAL_DISCOVER_CHANNELS",
-            f"GOAL (STEP 4 - ORDERS CHANNEL): Business={biz}, has_website=no are ALREADY KNOWN (NEVER ask about business or website). Ask ONLY how they get orders right now, e.g. 'మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు {hon}, Instagram లోనా, WhatsApp లోనా?'",
+            f"GOAL (STEP 4 - ORDERS CHANNEL): Business={_format_business_slot(biz)}, has_website=no are ALREADY KNOWN (NEVER ask about business or website). Ask ONLY how they get orders right now, e.g. 'మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు {hon}, Instagram లోనా, WhatsApp లోనా?'",
         )
 
     c_state = (call_memory or {}).get("call_state") or {}
@@ -2838,23 +3579,27 @@ def _resolve_next_sales_goal(
 
     if not call_memory.get("step5_pitched"):
         call_memory["step5_pitched"] = True
+        biz_slot = _format_business_slot(biz)
+        has_offline = bool(profile.get("has_physical_shop") or profile.get("needs_pos") or any(str(c).lower() == "shop" for c in channels))
+        offline_pos_line = f" మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు {hon}." if has_offline else ""
+        money_line = _money_no_commission_line(hon)
         pitch_phrase = (
-            f"మా MyShopzzy లో మీ {biz} కి website కొన్ని నిమిషాల్లోనే ready అవుతుంది {hon}"
+            f"అలాగా {hon}! MyShopzzy లో మీ {biz_slot} కి website కొన్ని నిమిషాల్లోనే ready అవుతుంది. {money_line}{offline_pos_line}"
             if instant_ok
-            else f"మా MyShopzzy లో మీ {biz} కి coding ఏమీ లేకుండా సొంత online website పెట్టుకోవచ్చు {hon}"
+            else f"మా MyShopzzy లో మీ {biz_slot} కి coding ఏమీ లేకుండా సొంత online website పెట్టుకోవచ్చు {hon}.{offline_pos_line}"
         )
-        known_parts = [p for p in [f"business={biz}", f"location={loc}" if loc else "", f"has_website={hw}", f"channels={', '.join(channels)}" if channels else ""] if p]
+        known_parts = [p for p in [f"business={biz_slot}", f"location={loc}" if loc else "", f"has_website={hw}", f"channels={', '.join(channels)}" if channels else ""] if p]
         follow_up = (
             ""
             if (orders_day or problem or "volume" in (call_memory.get("asked_topics") or []))
-            else f" Optionally ask 1 short question on orders volume or biggest challenge (NEVER re-ask {', '.join(known_parts)})."
+            else f" Optionally ask 1 complete spoken question with a verb on daily orders volume like 'రోజుకి ఎన్ని orders వస్తుంటాయి {hon}?' (NEVER re-ask {', '.join(known_parts)})."
         )
         if not orders_day and not problem:
             call_memory.setdefault("asked_topics", []).append("volume")
         return (
             6,
             "GOAL_PITCH_AND_BENEFIT",
-            f"GOAL (STEP 5/6): ALREADY KNOWN ({', '.join(known_parts)}) — NEVER ask any of these again! First react briefly with their exact details (mentioning location/business/channels naturally if new), then say: '{pitch_phrase}' plus ONE matching benefit (WhatsApp/Instagram -> direct website orders in one dashboard; Jewellery -> ten photos + videos + categories; Vegetables/Grocery -> weight variants + one dashboard; Physical shop -> POS billing).{follow_up}{demo_guard}",
+            f"GOAL (STEP 5/6): ALREADY KNOWN ({', '.join(known_parts)}) — NEVER ask any of these again! Include this exact pitch: '{pitch_phrase}' Simple plain-action benefit rules (NEVER use bare POS, dashboard, inventory, variants, integration, payment gateway): WhatsApp/Instagram -> 'మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు'; Jewellery -> rings, chains with ten photos + videos; Vegetables/Grocery -> 'Tomatoes half kg కి ఒక rate, one kg కి ఒక rate పెట్టొచ్చు'; Physical shop -> 'మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు'. Never say 'in Pro plan' or 'in Advance plan'.{follow_up}{demo_guard}",
         )
 
     if not problem and not orders_day and needs_pos is None and needs_delivery is None and "volume" not in (call_memory.get("asked_topics") or []):
@@ -2862,13 +3607,13 @@ def _resolve_next_sales_goal(
         return (
             6,
             "GOAL_DISCOVER_PROBLEM",
-            f"GOAL (STEP 6): Business={biz}, channels={', '.join(channels)}, website={hw} are KNOWN — NEVER re-ask! Ask ONLY 1 crisp question about daily orders or what takes most time ({hon}).{demo_guard}",
+            f"GOAL (STEP 6): Business={biz}, channels={', '.join(channels)}, website={hw} are KNOWN — NEVER re-ask! Ask ONLY 1 complete spoken question with a verb like 'రోజుకి ఎన్ని orders వస్తుంటాయి {hon}?' or 'ఎక్కువ time దేనికి పోతుంది {hon}?' (NEVER fragmented like 'రోజుకి ఎన్ని orders?').{demo_guard}",
         )
 
     return (
         6,
         "GOAL_SOLUTION",
-        f"GOAL (STEP 6/7): Business={biz}, location={loc or 'unknown'}, website={hw}, channels={', '.join(channels)}, problem={problem or 'growth'}. Connect 1-2 concrete benefits for their business, NEVER re-ask known facts or use 'Classic view'/'Table view'/'SKU' jargon, and never claim features belong to the Pro plan.{demo_guard}",
+        f"GOAL (STEP 6/7): Business={biz}, location={loc or 'unknown'}, website={hw}, channels={', '.join(channels)}, problem={problem or 'growth'}. Explain 1-2 features ONLY as what the owner can DO (NEVER bare POS/dashboard/inventory/variants/integration/abandoned cart/payment gateway; say 'ఒక screen లో orders, sales అన్నీ చూడొచ్చు', 'app లోనే bill generate చేయొచ్చు', 'stock ఎంత ఉందో కనిపిస్తుంది', 'half kg, one kg వేరు rate పెట్టొచ్చు'), agree + solve any difficulty in the same turn, NEVER re-ask known facts, and NEVER claim features belong to Pro or Advance plan.{demo_guard}",
     )
 
 
@@ -2952,14 +3697,24 @@ def advance_call_stage_machine(
         return None
 
     is_wrong_number = any(w in low for w in ("wrong number", "రాంగ్ నంబర్", "తప్పు నంబర్", "गलत नंबर"))
-    is_decline = is_wrong_number or route == "polite_decline" or any(
-        p in low for p in ("not interested", "no interest", "don't call", "do not call", "వద్దు", "ఇంట్రెస్ట్ లేదు")
+    has_continue_cue = any(c in low for c in _CONTINUE_TALKING_CUES)
+    has_strict_refusal = any(p in low for p in _STRICT_REFUSAL_PHRASES)
+    is_decline = is_wrong_number or has_strict_refusal or (
+        not has_continue_cue
+        and (
+            route == "polite_decline"
+            or (any(p in low for p in ("వద్దు", "not interested", "no interest", "don't call", "do not call")) and not any(tok in low for tok in ("free", "trial", "demo")))
+        )
     )
-    is_busy = route == "polite_busy" or any(
-        p in low
-        for p in (
-            "busy", "బిజీ", "later", "తర్వాత", "time లేదు", "టైమ్ లేదు", "కుదరదు",
-            "meeting", "driving", "call later", "free గా లేను", "not now", "व्यस्त",
+    is_ambiguous_vaddu = (not is_decline) and ("వద్దు" in low) and not has_continue_cue
+    is_busy = (not has_continue_cue) and (
+        route == "polite_busy"
+        or any(
+            p in low
+            for p in (
+                "busy", "బిజీ", "later", "తర్వాత", "time లేదు", "టైమ్ లేదు", "కుదరదు",
+                "meeting", "driving", "call later", "free గా లేను", "not now", "व्यस्त",
+            )
         )
     )
     does_not_remember = bool(_ENQUIRY_NOT_REMEMBERED_RE.search(clean))
@@ -2970,6 +3725,8 @@ def advance_call_stage_machine(
     )
 
     if is_wrong_number:
+        call_memory["prev_stage_before_end"] = stage
+        call_memory["call_ended"] = True
         call_memory["stage"] = 6
         return {
             "mode": "scripted",
@@ -2984,7 +3741,19 @@ def advance_call_stage_machine(
             "crm_patch": {"follow_up_status": "Wrong Number", "call_outcome": "Wrong Number"},
         }
 
+    if is_ambiguous_vaddu:
+        call_memory["stage"] = max(2, stage)
+        return {
+            "mode": "scripted",
+            "stage": call_memory["stage"],
+            "stage_label": "STAGE_2_CLARIFY_CONTINUE",
+            "reply": f"ఇప్పుడు మాట్లాడొచ్చా {hon}?",
+            "call_ended": False,
+        }
+
     if is_decline:
+        call_memory["prev_stage_before_end"] = stage
+        call_memory["call_ended"] = True
         call_memory["stage"] = 6
         return {
             "mode": "scripted",
@@ -3015,7 +3784,7 @@ def advance_call_stage_machine(
             f"Sure{en_q}, I will call you back at {cb_time}. Thank you!"
             if language == "English"
             else (
-                f"ठीक है {hi_h}, मैं आपको {cb_time} call करूँगा। Thank you!"
+                f"ठीक है {hi_h}, मैं आपको {cb_time} call करूँगी। Thank you!"
                 if language == "Hindi"
                 else f"సరే {hon}, {cb_time}{cb_suffix} తప్పకుండా call చేస్తా. Thank you!"
             )
@@ -3057,7 +3826,7 @@ def advance_call_stage_machine(
                 f"No problem{en_q}. When would you be free? I will call you back then."
                 if language == "English"
                 else (
-                    f"कोई बात नहीं {hi_h}। आप कब free रहेंगे? मैं तभी call करूँगा।"
+                    f"कोई बात नहीं {hi_h}। आप कब free रहेंगे? मैं तभी call करूँगी।"
                     if language == "Hindi"
                     else f"పర్లేదు {hon}, ఎప్పుడు free గా ఉంటారు? అప్పుడే call చేస్తా."
                 )
@@ -3163,7 +3932,7 @@ def advance_call_stage_machine(
                 f"No problem{en_q}. When would you be free? I will call you back then."
                 if language == "English"
                 else (
-                    f"कोई बात नहीं {hi_h}। आप कब free रहेंगे? मैं तभी call करूँगा।"
+                    f"कोई बात नहीं {hi_h}। आप कब free रहेंगे? मैं तभी call करूँगी।"
                     if language == "Hindi"
                     else f"పర్లేదు {hon}, ఎప్పుడు free గా ఉంటారు? అప్పుడే call చేస్తా."
                 )
@@ -3233,7 +4002,8 @@ def advance_call_stage_machine(
             and (call_memory.get("demo_offered") or int(call_memory.get("features_explained_count", 0)) >= 1)
         )
     ):
-        call_memory["stage"] = 6
+        discovery_done_now = bool(profile.get("business_type")) and str(profile.get("has_website") or "unknown").lower() in {"yes", "no"}
+        call_memory["stage"] = 6 if discovery_done_now else max(stage, 4 if profile.get("business_type") else 3)
         return None
 
     goal_stage, goal_label, goal_directive = _resolve_next_sales_goal(profile, call_memory, clean, hon)
@@ -3313,15 +4083,223 @@ def _get_ist_now(now_ist: Optional[datetime] = None) -> datetime:
     return datetime.now(tz)
 
 
+_NEGATED_DAY_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    (r"(?:ఎల్లుండి|day\s+after\s+tomorrow|parso)\s*(?:కాదు|లేను|కుదరదు|ఉండను|రాను|not|no|nahi)", "day_after"),
+    (r"(?:not|no)\s+(?:day\s+after\s+tomorrow)", "day_after"),
+    (r"(?:రేపు|tomorrow|kal)\s*(?:కాదు|లేను|కుదరదు|ఉండను|రాను|not|no|nahi)", "tomorrow"),
+    (r"(?:not|no)\s+(?:tomorrow)", "tomorrow"),
+    (r"(?:ఈ\s*రోజు|today|aaj)\s*(?:కాదు|లేను|కుదరదు|ఉండను|రాను|not|no|nahi)", "today"),
+    (r"(?:not|no)\s+(?:today)", "today"),
+)
+
+_LINE_CHECK_OR_CONFUSED_RE = re.compile(
+    r"^\s*(?:hello+|hellow+|hallo|హలో|హెలో|వినపడుతుందా|వినబడుతుందా|audible\??|can you hear me\??)"
+    r"(?:\s+(?:sir|madam|అండి|జీ))?\s*[.!?।]*$",
+    re.IGNORECASE,
+)
+
+_ANNOYED_CUSTOMER_RE = re.compile(
+    r"(?:చెప్పాను\s*కదా|చెప్పా\s*కదా|already\s*చెప్పా|నేను\s*ఏం\s*చెప్పాను|ఏం\s*చెప్పా|"
+    r"(?:నేను\s*ఏం\s*చెప్పాను.*\s*)?నువ్వేం\s*మాట్లాడుతున్నావ్|అదేం\s*మాట్లాడుతున్నావ్|ఎన్ని\s*సార్లు|మళ్ళీ\s*అదే|"
+    r"\b(?:i\s+already\s+told|already\s+said|not\s+listening)\b)",
+    re.IGNORECASE,
+)
+
+_CONFUSED_CUSTOMER_RE = re.compile(
+    r"(?:\b(?:i\s+)?(?:can'?t|cannot|don'?t|do\s+not|didn'?t)\s+understand\b|"
+    r"\bwhat\s+are\s+you\s+(?:saying|talking)\b|"
+    r"అర్థం\s*(?:కాలేదు|కావట్లేదు|కావడం\s*లేదు)|అర్థమవ్వలేదు|"
+    r"ఏం\s*మాట్లాడుతున్నారు|ఏమి\s*మాట్లాడుతున్నారు|"
+    r"समझ\s*नहीं\s*(?:आया|आ\s*रहा)|क्या\s*बोल\s*रहे)",
+    re.IGNORECASE,
+)
+
+
+def _strip_negated_days(low: str) -> Tuple[str, List[str]]:
+    """Strip negated day phrases like 'రేపు లేను' or 'not tomorrow' and return cleaned text + negated labels."""
+    cleaned = low
+    negated: List[str] = []
+    for pat, label in _NEGATED_DAY_PATTERNS:
+        if re.search(pat, cleaned, flags=re.IGNORECASE):
+            if label not in negated:
+                negated.append(label)
+            cleaned = re.sub(pat, " ", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip(), negated
+
+
+def _has_broken_telugu(text: str) -> bool:
+    """Detect broken Telugu particles, split matras, replacement chars, or repeated postpositions."""
+    if not text:
+        return False
+    if "\ufffd" in text:
+        return True
+    if re.search(r"[\u0C15-\u0C39\u0C58-\u0C5A]\s+[\u0C01-\u0C03\u0C3E-\u0C4D\u0C55-\u0C56\u0C62-\u0C63]", text):
+        return True
+    if re.search(r"(?:\b|(?<=^))(?:నేను|మీరు|ఇది|అది)\s+గా(?=\s+(?:చెప్తా|చెప్తాను|చూపిస్తా|ఉంటా|చేస్తా))", text):
+        return True
+    if re.search(r"(?<=\s)(కి|లో|గా|తో|ని)\s+\1(?=\s|[.!?,]|$)", text):
+        return True
+    return False
+
+
+def _repair_broken_telugu(text: str) -> str:
+    """Repair split vowel signs, broken dangling particles, typos, and stray symbols."""
+    out = (text or "").replace("\ufffd", "")
+    out = re.sub(r"([\u0C15-\u0C39\u0C58-\u0C5A])\s+([\u0C01-\u0C03\u0C3E-\u0C4D\u0C55-\u0C56\u0C62-\u0C63])", r"\1\2", out)
+    out = re.sub(r"(?:నేను|మీరు|ఇది|అది)\s+గా(?=\s+(?:చెప్తా|చెప్తాను|చూపిస్తా|ఉంటా|చేస్తా))", lambda m: m.group(0).split()[0], out)
+    out = re.sub(r"(?<=\s)(కి|లో|గా|తో|ని)\s+\1(?=\s|[.!?,]|$)", r"\1", out)
+    out = re.sub(r"\bwebsite\s+ఉదా\b", "website ఉందా", out, flags=re.IGNORECASE)
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    return out
+
+
+def extract_stt_day_time_plan(
+    text: str,
+    *,
+    now_ist: Optional[datetime] = None,
+    honorific: str = "sir",
+    language: str = "Telugu",
+) -> Dict[str, Any]:
+    """Deterministic raw STT parser run before routing/LLM for day (ignoring negated days), time, and plan commitment."""
+    clean = (text or "").strip()
+    low = clean.lower()
+    cleaned_for_day, negated_days = _strip_negated_days(low)
+    day_res = resolve_demo_day_ist(cleaned_for_day, now_ist=now_ist) if cleaned_for_day else {"status": "unrecognized"}
+    target_d = day_res.get("date") if day_res.get("status") == "valid" else None
+    time_res = resolve_demo_time_ist(
+        clean,
+        target_date=target_d,
+        now_ist=now_ist,
+        honorific=honorific,
+        language=language,
+    )
+    plan_key = _extract_plan_interest(clean) if _is_buying_signal(clean) or re.search(r"\b(?:pro|advance)\b(?:\s+plan)?\s*(?:okay|ok|సరే|చాలు)", low) else None
+    parsed = {
+        "day": day_res if day_res.get("status") == "valid" else None,
+        "negated_days": negated_days,
+        "time": time_res if time_res.get("status") in {"valid", "ambiguous_times", "vague", "outside_hours", "past_today"} else None,
+        "plan": plan_key,
+    }
+    logger.info(
+        "STT_DAY_TIME_PARSE raw=%r day=%s negated_days=%s time_status=%s time=%s plan=%s",
+        clean,
+        day_res.get("iso_date") if day_res.get("status") == "valid" else None,
+        negated_days,
+        time_res.get("status"),
+        time_res.get("time_24h") if time_res.get("status") == "valid" else time_res.get("options"),
+        plan_key,
+    )
+    return parsed
+
+
+def _rephrase_last_question(
+    last_q: Optional[str],
+    *,
+    call_memory: Dict[str, Any],
+    profile: Dict[str, Any],
+    hon: str,
+    language: str,
+) -> str:
+    """Return the pending question in fresh words (never repeating identical text)."""
+    stage = int(call_memory.get("stage", 2))
+    demo_st = str(call_memory.get("demo_state") or "idle")
+    last_low = (last_q or "").lower()
+    used_qs = {str(q).strip().lower() for q in (call_memory.get("used_questions") or []) if q}
+    is_en = language == "English"
+    is_hi = language == "Hindi"
+    if demo_st in {"step_day", "step_time", "step_exact_time"} or "time" in last_low or "రోజు" in last_low:
+        alters = (
+            [f"Which day and time works best for a quick call{', ' + hon if hon in {'sir', 'madam'} else ''}?", f"When would be convenient for me to call you back{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [
+                f"మీకు ఏ రోజు ఏ time లో మాట్లాడటం వీలవుతుంది {hon}?",
+                f"Call చేయడానికి మీకు ఏ time బాగుంటుంది {hon}?",
+                f"మళ్ళీ ఎప్పుడు call చేస్తే మీకు convenient గా ఉంటుంది {hon}?",
+            ]
+        )
+    elif demo_st == "offered" or "demo" in last_low or "డెమో" in last_low:
+        alters = (
+            [f"Would you like me to arrange a quick free demo for your store{', ' + hon if hon in {'sir', 'madam'} else ''}?", f"Can we show you a ten-minute live demo of how it works{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [
+                f"మీ business కి online store ఎలా పనిచేస్తుందో ఒకసారి free demo చూపించమంటారా {hon}?",
+                f"ఒక పది నిమిషాల free demo arrange చేయమంటారా {hon}?",
+            ]
+        )
+    elif demo_st == "step_ask_name" or "పేరు" in last_low or "name" in last_low:
+        alters = (
+            [f"May I know your good name{', ' + hon if hon in {'sir', 'madam'} else ''}?", f"Could you share your name so I note it down{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [f"మీ మంచి పేరు చెప్తారా {hon}?", f"మీ పేరు ఏంటో ఒకసారి చెప్తారా {hon}?", f"నేను ఏ పేరుతో note చేసుకోవాలి {hon}?"]
+        )
+    elif not profile.get("enquiry_confirmed") and stage <= 1:
+        alters = [
+            f"మీరు website కోసం మా దగ్గర enquiry పెట్టారు కదా {hon}, ఇప్పుడు మాట్లాడొచ్చా?",
+            f"Online store గురించి enquiry చేశారు కదా {hon}, గుర్తుందా?",
+        ]
+    elif not profile.get("free_now") and stage <= 2:
+        alters = [f"ఇప్పుడు ఒక రెండు నిమిషాలు మాట్లాడొచ్చా {hon}?", f"మీకు ఇప్పుడు మాట్లాడటానికి time ఉందా {hon}?"]
+    elif not profile.get("business_type"):
+        alters = (
+            [f"What kind of business do you run{', ' + hon if hon in {'sir', 'madam'} else ''}?", f"What items do you sell at your shop{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [
+                f"మీరు ఏ business రన్ చేస్తున్నారు {hon}?",
+                f"మీ షాప్ లో ఏం అమ్ముతారు {hon}?",
+                f"మీరు ఏ రకమైన business చేస్తున్నారు {hon}?",
+            ]
+        )
+    elif str(profile.get("has_website") or "unknown").lower() not in {"yes", "no"}:
+        alters = (
+            [f"Do you already have an online website for your shop{', ' + hon if hon in {'sir', 'madam'} else ''}?", f"Are you using any website right now for your store{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [
+                f"ఇప్పటికే మీ షాప్ కి website ఏమైనా ఉందా {hon}?",
+                f"ప్రస్తుతం మీ దగ్గర online website ఉందా {hon}?",
+                f"మీ business కి ఇప్పటికే online store ఏమైనా నడుస్తోందా {hon}?",
+            ]
+        )
+    elif not profile.get("sales_channels"):
+        alters = [
+            f"ఇప్పుడు customers నుంచి orders ఎలా తీసుకుంటున్నారు {hon}?",
+            f"ప్రస్తుతం sales shop లోనా లేదా phone లోనా తీసుకుంటున్నారు {hon}?",
+            f"మీ customers ఎక్కువగా ఏ విధంగా orders ఇస్తున్నారు {hon}?",
+        ]
+    elif not (profile.get("orders_per_day") or profile.get("product_count")):
+        alters = [
+            f"రోజుకి దాదాపు ఎన్ని orders వస్తుంటాయి {hon}?",
+            f"మీకు రోజుకి ఎన్ని orders దాకా వస్తుంటాయి {hon}?",
+        ]
+    else:
+        alters = (
+            [f"Would you like to see a quick free demo for your store{', ' + hon if hon in {'sir', 'madam'} else ''}?"]
+            if is_en
+            else [
+                f"మీ business కి ఒకసారి free demo చూపించమంటారా {hon}?",
+                f"మీ shop కి ఇవి ఎలా ఉపయోగపడతాయో free demo లో చూపించమంటారా {hon}?",
+            ]
+        )
+
+    for cand in alters:
+        c_low = cand.strip().lower()
+        if c_low != last_low and c_low not in used_qs:
+            return cand
+    for cand in alters:
+        if cand.strip().lower() != last_low:
+            return cand
+    return alters[-1]
+
+
 def resolve_demo_day_ist(
     text: str,
     *,
     now_ist: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Parse customer day expression using Asia/Kolkata today and enforce Monday-Saturday slots."""
+    """Parse customer day expression using Asia/Kolkata today (ignoring negated days) and enforce Monday-Saturday slots."""
     now = _get_ist_now(now_ist)
     today = now.date()
-    low = (text or "").strip().lower()
+    raw_low = (text or "").strip().lower()
+    low, _negated = _strip_negated_days(raw_low)
     resolved: Optional[date] = None
 
     if any(k in low for k in ("ఎల్లుండి", "ఎల్లుండా", "day after tomorrow", "day after", "parso")):
@@ -3409,22 +4387,62 @@ def resolve_demo_time_ist(
     honorific: str = "sir",
     language: str = "Telugu",
 ) -> Dict[str, Any]:
-    """Parse exact or vague customer time expressions and enforce DEMO_HOURS (10:00-19:00)."""
+    """Parse exact or vague customer time expressions, handle o'clock/stray STT prefixes/two-time ambiguity, and enforce DEMO_HOURS (10:00-19:00)."""
     now = _get_ist_now(now_ist)
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
     low = (text or "").strip().lower()
+    # Ignore stray STT numbering prefix before a real sentence (e.g. "8. Tomorrow 5 o'clock" -> "tomorrow 5 o'clock")
+    # Preserve number pairs like "5. 7 o'clock" where another digit immediately follows "5."
+    low = re.sub(r"^\s*\d{1,2}\s*\.\s+(?=[a-z\u0C00-\u0C7F\u0900-\u097F])", "", low)
+    # Normalize STT transcription "5K" / "5k" -> "5 కి" and handle "o'clock-కి" / "o'clock కి" / "o'clock"
+    low = re.sub(r"(?i)(?<!\w)(\d{1,2})\s*k(?![a-z])", r"\1 కి", low)
+    low = re.sub(r"(?i)(\d{1,2})\s*o['’`]?\s*clock(?:[-\s]*(?:కి|కు|లో))?", r"\1 కి", low)
+    # Strip explicit month dates like "16 december" / "december 16" so they are never mistaken for clock hours
+    _month_pat = r"(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)"
+    low_for_times = re.sub(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+{_month_pat}\b", " ", low)
+    low_for_times = re.sub(rf"\b{_month_pat}\s+\d{{1,2}}(?:st|nd|rd|th)?\b", " ", low_for_times)
+
     is_morning = any(k in low for k in ("morning", "ఉదయం", "పొద్దున", "మొర్నింగ్", "am", "subah", "సుబహ్"))
     is_afternoon = any(k in low for k in ("afternoon", "మధ్యాహ్నం", "lunch తర్వాత", "after lunch", "dopahar"))
     is_evening = any(k in low for k in ("evening", "సాయంత్రం", "ఈవినింగ్", "night", "రాత్రి", "pm", "shaam", "शाम"))
 
     hr: Optional[int] = None
     minute: int = 0
+    m_num: Optional[re.Match[str]] = None
 
-    m_num = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", low)
-    if m_num:
+    num_matches = [
+        m for m in re.finditer(r"(?<!\d)(\d{1,2})(?::(\d{2}))?\s*(?:-\s*)?(am|pm|కి|కు)?(?!\d)", low_for_times)
+        if 1 <= int(m.group(1)) <= 23 and int(m.group(2) or 0) <= 59
+    ]
+    if len(num_matches) >= 2:
+        distinct_opts: List[str] = []
+        seen_vals: set[Tuple[int, int]] = set()
+        for nm in num_matches:
+            c_h = int(nm.group(1))
+            c_m = int(nm.group(2) or 0)
+            key = (c_h if c_h <= 12 else c_h - 12, c_m)
+            if key not in seen_vals:
+                seen_vals.add(key)
+                distinct_opts.append(f"{c_h}:{c_m:02d}" if c_m else f"{c_h}")
+        if len(distinct_opts) >= 2:
+            if language == "English":
+                amb_p = f"Should we schedule for {distinct_opts[0]} or {distinct_opts[1]}{', ' + hon if hon in {'sir', 'madam'} else ''}?"
+            elif language == "Hindi":
+                amb_p = f"{distinct_opts[0]} बजे या {distinct_opts[1]} बजे {hon}?"
+            else:
+                amb_p = f"{distinct_opts[0]} ఆ, {distinct_opts[1]} ఆ {hon}, ఏ time కి call చేయమంటారు?"
+            return {
+                "status": "ambiguous_times",
+                "options": distinct_opts[:2],
+                "prompt": amb_p,
+            }
+
+    if num_matches:
+        m_num = num_matches[0]
         cand_hr = int(m_num.group(1))
         cand_min = int(m_num.group(2) or 0)
-        ampm = (m_num.group(3) or "").lower()
+        raw_suf = (m_num.group(3) or "").lower()
+        ampm = raw_suf if raw_suf in {"am", "pm"} else ""
         if 0 <= cand_hr <= 23 and 0 <= cand_min <= 59:
             hr = cand_hr
             minute = cand_min
@@ -3433,14 +4451,25 @@ def resolve_demo_time_ist(
             elif ampm == "am" and hr == 12:
                 hr = 0
     if hr is None:
+        matched_word_hrs: List[int] = []
         for w_tok, w_hr in _TELUGU_HOUR_WORDS.items():
+            hit = False
             if w_tok.isascii():
-                if re.search(rf"\b{re.escape(w_tok)}\b", low):
-                    hr = w_hr
-                    break
-            elif w_tok in low:
-                hr = w_hr
-                break
+                if re.search(rf"\b{re.escape(w_tok)}\b", low_for_times):
+                    hit = True
+            elif w_tok in low_for_times:
+                hit = True
+            if hit and w_hr not in matched_word_hrs:
+                matched_word_hrs.append(w_hr)
+        if len(matched_word_hrs) >= 2:
+            amb_p = f"{matched_word_hrs[0]} ఆ, {matched_word_hrs[1]} ఆ {hon}, ఏ time కి call చేయమంటారు?"
+            return {
+                "status": "ambiguous_times",
+                "options": [str(matched_word_hrs[0]), str(matched_word_hrs[1])],
+                "prompt": amb_p,
+            }
+        if matched_word_hrs:
+            hr = matched_word_hrs[0]
 
     if hr is None:
         if is_evening:
@@ -3470,7 +4499,8 @@ def resolve_demo_time_ist(
         return {"status": "unrecognized"}
 
     # Disambiguate bare 12-hour value using period or 10:00-19:00 business context
-    if not m_num or not (m_num.group(3)):
+    raw_m_suf = (m_num.group(3) or "").lower() if m_num else ""
+    if not m_num or raw_m_suf not in {"am", "pm"}:
         if (is_evening or is_afternoon) and 1 <= hr <= 11:
             hr += 12
         elif is_morning and hr == 12:
@@ -3529,13 +4559,7 @@ def resolve_demo_time_ist(
     disp_h = hr - 12 if hr > 12 else (12 if hr == 0 else hr)
     ampm_lbl = "PM" if hr >= 12 else "AM"
     time_label = f"{disp_h}:{minute:02d} {ampm_lbl}"
-    min_suffix = f":{minute:02d}" if minute else ""
-    if hr < 12:
-        spoken_time_nat = f"ఉదయం {disp_h}{min_suffix}"
-    elif hr < 16:
-        spoken_time_nat = f"మధ్యాహ్నం {disp_h}{min_suffix}"
-    else:
-        spoken_time_nat = f"సాయంత్రం {disp_h}{min_suffix}"
+    spoken_time_nat = _format_telugu_natural_time(hr, minute)
     return {
         "status": "valid",
         "hour": hr,
@@ -3544,6 +4568,81 @@ def resolve_demo_time_ist(
         "time_label": time_label,
         "spoken_time_natural": spoken_time_nat,
     }
+
+
+_TE_HR_WORDS: Dict[int, str] = {
+    1: "ఒకటి", 2: "రెండు", 3: "మూడు", 4: "నాలుగు", 5: "ఐదు", 6: "ఆరు",
+    7: "ఏడు", 8: "ఎనిమిది", 9: "తొమ్మిది", 10: "పది", 11: "పదకొండు", 12: "పన్నెండు",
+}
+
+_TE_HALF_HOUR_WORDS: Dict[int, str] = {
+    1: "ఒకటిన్నరకి", 2: "రెండున్నరకి", 3: "మూడున్నరకి", 4: "నాలుగున్నరకి",
+    5: "ఐదున్నరకి", 6: "ఆరున్నరకి", 7: "ఏడున్నరకి", 8: "ఎనిమిదిన్నరకి",
+    9: "తొమ్మిదిన్నరకి", 10: "పదిన్నరకి", 11: "పదకొండున్నరకి", 12: "పన్నెండున్నరకి",
+}
+
+_TE_QUARTER_PAST_WORDS: Dict[int, str] = {
+    1: "ఒకటింబావుకి", 2: "రెండుంబావుకి", 3: "మూడుంబావుకి", 4: "నాలుగుంబావుకి",
+    5: "ఐదుంబావుకి", 6: "ఆరుంబావుకి", 7: "ఏడుంబావుకి", 8: "ఎనిమిదింబావుకి",
+    9: "తొమ్మిదింబావుకి", 10: "పదింబావుకి", 11: "పదకొండుంబావుకి", 12: "పన్నెండుంబావుకి",
+}
+
+_TE_UNITS_WORDS: Dict[int, str] = {
+    1: "ఒకటి", 2: "రెండు", 3: "మూడు", 4: "నాలుగు", 5: "ఐదు",
+    6: "ఆరు", 7: "ఏడు", 8: "ఎనిమిది", 9: "తొమ్మిది", 10: "పది",
+    11: "పదకొండు", 12: "పన్నెండు", 13: "పదమూడు", 14: "పద్నాలుగు", 15: "పదిహేను",
+    16: "పదహారు", 17: "పదిహేడు", 18: "పద్దెనిమిది", 19: "పందొమ్మిది",
+}
+
+_TE_TENS_WORDS: Dict[int, str] = {
+    20: "ఇరవై", 30: "ముప్పై", 40: "నలభై", 50: "యాభై",
+}
+
+
+def _telugu_number_word(n: int) -> str:
+    if n in _TE_UNITS_WORDS:
+        return _TE_UNITS_WORDS[n]
+    tens = (n // 10) * 10
+    rem = n % 10
+    tens_w = _TE_TENS_WORDS.get(tens, str(tens))
+    if rem == 0:
+        return tens_w
+    return f"{tens_w} {_TE_UNITS_WORDS.get(rem, str(rem))}"
+
+
+def _format_telugu_natural_time(hr: int, minute: int) -> str:
+    """Format IST hour & minute in 100% natural spoken Telugu (no English numbers/AM/PM)."""
+    disp_h = hr - 12 if hr > 12 else (12 if hr == 0 else hr)
+    if hr < 12:
+        period_te = "పొద్దున"
+    elif hr < 16:
+        period_te = "మధ్యాహ్నం"
+    elif hr < 20:
+        period_te = "సాయంత్రం"
+    else:
+        period_te = "రాత్రి"
+    h_word = _TE_HR_WORDS.get(disp_h, str(disp_h))
+    if minute == 0:
+        return f"{period_te} {h_word} గంటలకి"
+    if minute == 30:
+        return f"{period_te} {_TE_HALF_HOUR_WORDS.get(disp_h, h_word + 'న్నరకి')}"
+    if minute == 15:
+        return f"{period_te} {_TE_QUARTER_PAST_WORDS.get(disp_h, h_word + 'ంబావుకి')}"
+    if minute == 45:
+        next_disp = 1 if disp_h == 12 else (disp_h + 1)
+        next_hr24 = (hr + 1) % 24
+        if next_hr24 < 12:
+            q_period = "పొద్దున"
+        elif next_hr24 < 16:
+            q_period = "మధ్యాహ్నం"
+        elif next_hr24 < 20:
+            q_period = "సాయంత్రం"
+        else:
+            q_period = "రాత్రి"
+        next_word = _TE_HR_WORDS.get(next_disp, str(next_disp))
+        return f"{q_period} {next_word}కి పావు తక్కువ"
+    min_word = _telugu_number_word(minute)
+    return f"{period_te} {h_word} {min_word}కి"
 
 
 def format_phone_for_tts(raw_phone: str) -> Tuple[str, str]:
@@ -3560,17 +4659,16 @@ def format_phone_for_tts(raw_phone: str) -> Tuple[str, str]:
 
 
 def _extract_customer_name_correction(text: str) -> Optional[str]:
-    m = re.search(
-        r"(?:నా\s*పేరు|పేరు|my\s+name\s+is|i\s+am|call\s+me|ఇది|కాదు[, ]*)\s+([A-Za-z\u0C00-\u0C7F]{2,24}(?:\s+[A-Za-z\u0C00-\u0C7F]{2,24})?)",
-        (text or "").strip(),
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    if not re.search(
+        r"(?:నా\s*పేరు|మంచి\s*పేరు|పేరు|my\s+name\s+is|this\s+is|i\s+am|i'm|call\s+me|నేను|ఇది|కాదు|मेरा\s+नाम)",
+        clean,
         re.IGNORECASE,
-    )
-    if not m:
+    ):
         return None
-    cand = re.sub(r"\b(?:గారు|sir|madam|అండి|అని)\b", "", m.group(1), flags=re.IGNORECASE).strip()
-    if cand.lower() in _GENERIC_CALLER_NAMES or cand.lower() in {"కాదు", "లేదు", "number"}:
-        return None
-    return cand
+    return extract_clean_customer_name_from_utterance(clean)
 
 
 _GLOBAL_DEMO_PROMPT_COUNTER = 0
@@ -3586,6 +4684,48 @@ def _pick_natural_demo_variant(pool: List[str], call_memory: Dict[str, Any]) -> 
     return candidates[idx]
 
 
+_EN_TO_TE_WEEKDAY: Dict[str, str] = {
+    "Monday": "సోమవారం",
+    "Tuesday": "మంగళవారం",
+    "Wednesday": "బుధవారం",
+    "Thursday": "గురువారం",
+    "Friday": "శుక్రవారం",
+    "Saturday": "శనివారం",
+    "Sunday": "ఆదివారం",
+}
+
+
+def _te_time_loc(spoken_t: str) -> str:
+    s = (spoken_t or "").strip()
+    if not s:
+        return ""
+    return s if (s.endswith(("కి", "కు", "తక్కువ")) or "పావు తక్కువ" in s) else f"{s} కి"
+
+
+def _booked_goodbye_day_phrase(booking: Optional[Dict[str, Any]]) -> str:
+    """Return spoken Telugu day/time goodbye prefix matching the booked demo slot."""
+    b = booking or {}
+    if b.get("is_tomorrow"):
+        return "రేపు "
+    if b.get("is_today"):
+        st = str(b.get("spoken_time_natural") or "")
+        if "పొద్దున" in st or "ఉదయం" in st:
+            return "పొద్దున "
+        if "మధ్యాహ్నం" in st:
+            return "మధ్యాహ్నం "
+        if "రాత్రి" in st:
+            return "రాత్రి "
+        return "సాయంత్రం "
+    wd_te = b.get("weekday_te") or _EN_TO_TE_WEEKDAY.get(str(b.get("weekday") or ""), "")
+    if not wd_te:
+        sd = str(b.get("spoken_day_date") or "")
+        for te_name in _EN_TO_TE_WEEKDAY.values():
+            if te_name in sd:
+                wd_te = te_name
+                break
+    return f"{wd_te} " if wd_te else "అప్పుడు "
+
+
 def _get_demo_booking_step_prompt(
     demo_state: str,
     *,
@@ -3595,7 +4735,7 @@ def _get_demo_booking_step_prompt(
     customer_name: Optional[str] = None,
     language: str = "Telugu",
 ) -> str:
-    biz = (call_memory.get("business_type") or "business").lower()
+    biz = _format_business_slot(call_memory.get("business_type"))
     en_tail = f" {hon}" if hon in {"sir", "madam"} else ""
     hi_hon = hon if hon in {"sir", "madam"} else "जी"
     if demo_state == "offered":
@@ -3621,7 +4761,30 @@ def _get_demo_booking_step_prompt(
         )
     if demo_state == "offered_later_callback":
         return f"పర్లేదు {hon}, మీకు అవసరం అనిపించినప్పుడు ఎప్పుడైనా call చేయండి. Have a nice day!"
+    c_state_b = (call_memory or {}).get("call_state") or {}
+    prof_b = (call_memory or {}).get("customer_profile") or {}
+    is_purchase_call = (
+        c_state_b.get("purchase_intent") == "ready_to_buy"
+        or (call_memory or {}).get("purchase_intent") == "ready_to_buy"
+        or prof_b.get("purchase_intent") == "ready_to_buy"
+    )
+
     if demo_state == "step_day":
+        if is_purchase_call:
+            if language == "English":
+                return _pick_natural_demo_variant(
+                    [f"When are you free{en_tail}? I will call you personally for setup and payment then."],
+                    call_memory,
+                )
+            if language == "Hindi":
+                return _pick_natural_demo_variant(
+                    [f"आप किस time पर free रहेंगे {hi_hon}? तब मैं ही setup और payment के लिए call कर लूंगा।"],
+                    call_memory,
+                )
+            return _pick_natural_demo_variant(
+                [f"మీరు ఏ time కి free గా ఉంటారు {hon}? Setup, payment కోసం నేనే call చేసి help చేస్తా."],
+                call_memory,
+            )
         if language == "English":
             return _pick_natural_demo_variant(
                 [
@@ -3632,7 +4795,7 @@ def _get_demo_booking_step_prompt(
         if language == "Hindi":
             return _pick_natural_demo_variant(
                 [
-                    f"आप किस time पर free रहेंगे {hi_hon}? तब मैं ही call करके demo दिखा दूँगा।",
+                    f"आप किस time पर free रहेंगे {hi_hon}? तब मैं ही call करके demo दिखा दूँगी।",
                 ],
                 call_memory,
             )
@@ -3708,26 +4871,23 @@ def _get_demo_booking_step_prompt(
         name_part = disp_name if disp_name == "sir" else f"{disp_name} గారు"
         spoken_d = booking.get("spoken_day_date") or ""
         spoken_t = booking.get("spoken_time_natural") or booking.get("time_label") or ""
+        rel_day = _booked_goodbye_day_phrase(booking)
+        if is_purchase_call:
+            if language == "English":
+                return f"Okay {disp_name}, I will personally call you on {spoken_d} at {booking.get('time_label', '')} to help with setup and payment. Thank you{en_tail}, talk to you then!"
+            if language == "Hindi":
+                return f"ठीक है {disp_name}, {spoken_d} {spoken_t} setup और payment के लिए मैं ही call करके help करूँगी। Thank you {hi_hon}, फिर बात करते हैं!"
+            return f"సరే {name_part}, {spoken_d} {_te_time_loc(spoken_t)} setup, payment కోసం నేనే call చేసి help చేస్తా. Thank you {hon}, {rel_day}మాట్లాడదాం!"
         if language == "English":
             return f"Okay {disp_name}, I will personally call you on {spoken_d} at {booking.get('time_label', '')} and show the demo. Thank you{en_tail}, talk to you then!"
         if language == "Hindi":
-            return f"ठीक है {disp_name}, {spoken_d} {spoken_t} मैं ही call करके demo दिखा दूँगा। Thank you {hi_hon}, फिर बात करते हैं!"
-        return f"సరే {name_part}, {spoken_d} {spoken_t} కి నేనే call చేసి demo చూపిస్తా. Thank you {hon}, అప్పుడు మాట్లాడదాం!"
+            return f"ठीक है {disp_name}, {spoken_d} {spoken_t} मैं ही call करके demo दिखा दूँगी। Thank you {hi_hon}, फिर बात करते हैं!"
+        return f"సరే {name_part}, {spoken_d} {_te_time_loc(spoken_t)} నేనే call చేసి demo చూపిస్తా. Thank you {hon}, {rel_day}మాట్లాడదాం!"
     return ""
 
 
 def _extract_bare_or_phrased_name(text: str) -> Optional[str]:
-    direct = _extract_customer_name_correction(text)
-    if direct and _is_plausible_person_name(direct):
-        return direct
-    clean = re.sub(r"\b(?:గారు|sir|madam|అండి|అని|నేను|నా\s*పేరు|పేరు)\b", "", (text or ""), flags=re.IGNORECASE)
-    clean = re.sub(r"[.,!?।]+", " ", clean).strip()
-    tokens = [t for t in clean.split() if len(t) >= 2]
-    if 1 <= len(tokens) <= 2:
-        cand = " ".join(tokens)
-        if _is_plausible_person_name(cand):
-            return cand.title() if cand.isascii() else cand
-    return None
+    return extract_clean_customer_name_from_utterance(text)
 
 
 _CLEAR_DEMO_AGREEMENT_RE = re.compile(
@@ -3791,7 +4951,7 @@ def advance_demo_booking_machine(
     is_negated = bool(_BOOKING_NO_RE.search(clean)) or any(n in low for n in ("నచ్చలేదు", "వద్దు"))
     is_buying_signal = (
         not is_negated
-        and demo_status in {"not_offered", "offered"}
+        and demo_status in {"not_offered", "offered", "accepted"}
         and _is_buying_signal(clean, call_state=call_state)
     )
 
@@ -3801,6 +4961,8 @@ def advance_demo_booking_machine(
         plan_crm = {"pro": "Pro Plan", "advance": "Advance Plan", "international": "International Plan"}[plan_key]
         call_state["plan_interest"] = plan_key
         call_state["purchase_intent"] = "ready_to_buy"
+        call_memory["purchase_intent"] = "ready_to_buy"
+        call_memory.setdefault("customer_profile", {})["purchase_intent"] = "ready_to_buy"
         call_state["demo_status"] = "accepted"
         call_memory["stage"] = max(int(call_memory.get("stage", 6)), 6)
         call_memory["demo_offered"] = True
@@ -3816,34 +4978,51 @@ def advance_demo_booking_machine(
             booking["is_tomorrow"] = bool(day_inline.get("is_tomorrow"))
             call_memory["demo_state"] = "step_time"
             time_inline = resolve_demo_time_ist(clean, target_date=day_inline["date"], now_ist=now_ist, honorific=hon, language=language)
+            if time_inline.get("status") == "ambiguous_times":
+                call_memory["demo_state"] = "step_exact_time"
+                sync_call_state(call_memory)
+                return {
+                    "mode": "scripted",
+                    "stage": 7,
+                    "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                    "reply": time_inline["prompt"],
+                    "call_ended": False,
+                }
             if time_inline.get("status") == "valid":
                 booking["time_label"] = time_inline["time_label"]
                 booking["time_24h"] = time_inline["time_24h"]
                 booking["spoken_time_natural"] = time_inline["spoken_time_natural"]
+                call_memory["demo_state"] = "booked" if (booking.get("name") or call_memory.get("phone_confirmed")) else "step_ask_name"
                 sync_call_state(call_memory)
-                if not booking.get("name"):
-                    call_memory["demo_state"] = "step_ask_name"
-                    reply_txt = f"Super {hon}! {plan_disp} తో start చేద్దాం. మీ పేరు ఏంటి {hon}?"
-                elif not call_memory.get("phone_confirmed"):
-                    call_memory["demo_state"] = "step_ask_phone"
-                    reply_txt = f"Super {hon}! {plan_disp} తో start చేద్దాం. ఏ number కి call చేయమంటారు {hon}?"
+                spoken_d_short = (
+                    "రేపు"
+                    if booking.get("is_tomorrow")
+                    else ("ఈరోజు" if booking.get("is_today") else day_inline["spoken_day_date"])
+                )
+                if language == "English":
+                    reply_txt = f"Alright {hon}, with the {plan_disp}, I will personally call you on {spoken_d_short} at {booking['time_label']} for setup."
+                elif language == "Hindi":
+                    reply_txt = f"ठीक है {hon}, {plan_disp} के साथ {spoken_d_short} {time_inline['spoken_time_natural']} मैं ही setup के लिए call करूँगी।"
                 else:
-                    call_memory["demo_state"] = "step_repeat_booking"
-                    reply_txt = _get_demo_booking_step_prompt("step_repeat_booking", hon=hon, booking=booking, call_memory=call_memory, customer_name=customer_name, language=language)
-                sync_call_state(call_memory)
+                    reply_txt = f"సరే {hon}, {plan_disp} తో {spoken_d_short} {_te_time_loc(time_inline['spoken_time_natural'])} నేనే call చేసి setup చూపిస్తా."
                 return {
                     "mode": "scripted",
                     "stage": 7,
                     "stage_label": "BUYING_SIGNAL_READY",
                     "reply": reply_txt,
                     "call_ended": False,
-                    "crm_patch": {"recommended_plan": plan_crm, "lead_status": "Hot", "follow_up_status": "Interested"},
+                    "crm_patch": {
+                        "recommended_plan": plan_crm,
+                        "callback_preferred_time": f"{day_inline['spoken_day_date']} {time_inline['spoken_time_natural']}".strip(),
+                        "lead_status": "Hot",
+                        "follow_up_status": "Interested",
+                    },
                 }
         sync_call_state(call_memory)
         if language == "English":
             buy_reply = f"Great! Let us get started with the {plan_disp}. I will personally call you for setup and payment details. What time works best?"
         elif language == "Hindi":
-            buy_reply = f"बहुत बढ़िया {hon}! {plan_disp} से start करते हैं। Setup और payment details के लिए मैं खुद call करके help करूंगा। आपको कौन सा time ठीक रहेगा?"
+            buy_reply = f"बहुत बढ़िया {hon}! {plan_disp} से start करते हैं। Setup और payment details के लिए मैं खुद call करके help करूँगी। आपको कौन सा time ठीक रहेगा?"
         else:
             buy_reply = f"Super {hon}! {plan_disp} తో start చేద్దాం. Setup, payment details కోసం నేనే మీకు call చేసి help చేస్తా. మీకు ఏ time convenient?"
         return {
@@ -3884,7 +5063,7 @@ def advance_demo_booking_machine(
             return None
         disp_name = booking.get("name") or _extract_clean_customer_name(customer_name or call_memory.get("customer_first_name"))
         name_part = f"{disp_name} గారు" if disp_name else hon
-        rel_day = "రేపు " if booking.get("is_tomorrow") else ("ఈరోజు " if booking.get("is_today") else "అప్పుడు ")
+        rel_day = _booked_goodbye_day_phrase(booking)
         if is_closing_thanks or len(clean.split()) <= 4:
             if language == "English":
                 bye_txt = f"Thank you {disp_name or hon}, talk to you soon!"
@@ -3918,10 +5097,21 @@ def advance_demo_booking_machine(
             "call_ended": False,
         }
 
-    if demo_state == "declined" or int(call_memory.get("stage", 6)) < 6:
+    if demo_state == "declined":
+        return None
+    if demo_state == "idle" and demo_status == "not_offered" and int(call_memory.get("stage", 6)) < 6 and not _DEMO_EXPLICIT_ASK_RE.search(clean):
         return None
 
     def _next_after_time(prefix_ack: str = "") -> Dict[str, Any]:
+        if not booking.get("date"):
+            call_memory["demo_state"] = "step_day"
+            return {
+                "mode": "scripted",
+                "stage": 7,
+                "stage_label": "DEMO_STEP_1_DAY",
+                "reply": (prefix_ack + " " if prefix_ack else "") + _get_demo_booking_step_prompt("step_day", hon=hon, booking=booking, call_memory=call_memory, customer_name=customer_name, language=language),
+                "call_ended": False,
+            }
         if not booking.get("name"):
             call_memory["demo_state"] = "step_ask_name"
             return {
@@ -3985,7 +5175,7 @@ def advance_demo_booking_machine(
                     booking["time_label"] = time_res["time_label"]
                     booking["time_24h"] = time_res["time_24h"]
                     booking["spoken_time_natural"] = time_res["spoken_time_natural"]
-                    return _next_after_time(f"సరే {hon}, {day_res['spoken_day_date']} {time_res['spoken_time_natural']} కి నోట్ చేసుకున్నాను.")
+                    return _next_after_time(f"సరే {hon}, {day_res['spoken_day_date']} {_te_time_loc(time_res['spoken_time_natural'])} నోట్ చేసుకున్నాను.")
                 call_memory["demo_state"] = "step_time"
                 return {
                     "mode": "scripted",
@@ -4003,7 +5193,12 @@ def advance_demo_booking_machine(
                 "call_ended": False,
             }
 
-        if not call_memory.get("demo_offered") and features_done and interest_expr:
+        prof_check = get_or_init_customer_profile(call_memory)
+        discovery_ready_for_demo = bool(
+            prof_check.get("business_type")
+            and str(prof_check.get("has_website") or "").lower() in {"yes", "no"}
+        )
+        if not call_memory.get("demo_offered") and discovery_ready_for_demo and features_done and interest_expr:
             call_memory["demo_offered"] = True
             call_memory["demo_state"] = "offered"
             return {
@@ -4017,8 +5212,52 @@ def advance_demo_booking_machine(
 
     # 2. Offered -> answer questions FIRST without assuming "Okay" means yes!
     if demo_state == "offered":
+        _explicit_accept_in_offer = bool(
+            re.search(
+                r"(?:ఆ\s+చేయండి|అవును\s+చేయండి|చేయండి|చెయ్యండి|arrange\s*(?:చేయ|chey|kar|it)|చూస్తా|చూద్దాం|చూపిం|book\s*(?:చేయ|it)|schedule\s*(?:చేయ|it))",
+                clean,
+                re.IGNORECASE,
+            )
+        )
         if has_question:
-            # Caller asked a question ("Okay, features ఏంటి?"): do NOT count as agreement; answer FIRST!
+            if _explicit_accept_in_offer and not _BOOKING_NO_RE.search(clean):
+                # Customer clearly accepted demo AND asked a question (e.g. "ఆ చేయండి Sir కానీ... price ఎంత sir?")
+                call_memory["demo_offered"] = True
+                call_state["demo_status"] = "accepted"
+                day_inline = resolve_demo_day_ist(clean, now_ist=now_ist)
+                if day_inline.get("status") == "valid":
+                    booking["date"] = day_inline["date"]
+                    booking["iso_date"] = day_inline["iso_date"]
+                    booking["weekday"] = day_inline["weekday"]
+                    booking["date_label"] = day_inline["date_label"]
+                    booking["spoken_day_date"] = day_inline["spoken_day_date"]
+                    booking["is_today"] = bool(day_inline.get("is_today"))
+                    booking["is_tomorrow"] = bool(day_inline.get("is_tomorrow"))
+                    call_memory["demo_state"] = "step_time"
+                    sync_call_state(call_memory)
+                    return {
+                        "mode": "early_question",
+                        "stage": 7,
+                        "stage_label": "DEMO_ACCEPTED_ASK_TIME_FIRST",
+                        "return_question": _get_demo_booking_step_prompt("step_time", hon=hon, booking=booking, call_memory=call_memory, language=language),
+                    }
+                call_memory["demo_state"] = "step_day"
+                sync_call_state(call_memory)
+                return {
+                    "mode": "early_question",
+                    "stage": 7,
+                    "stage_label": "DEMO_ACCEPTED_ASK_TIME_FIRST",
+                    "return_question": (
+                        f"Demo కి మీకు ఏ రోజు, ఏ time convenient గా ఉంటుంది {hon}?"
+                        if language == "Telugu"
+                        else (
+                            f"Demo के लिए कौन सा दिन और time ठीक रहेगा {hi_hon}?"
+                            if language == "Hindi"
+                            else f"What day and time works best for your demo{en_tail}?"
+                        )
+                    ),
+                }
+            # Bare unclear question ("Okay, features ఏంటి?"): do NOT count as agreement; answer FIRST!
             call_memory["demo_state"] = "idle"
             call_memory["demo_offered"] = False
             call_state["demo_status"] = "not_offered"
@@ -4042,17 +5281,38 @@ def advance_demo_booking_machine(
             booking["is_today"] = bool(day_inline.get("is_today"))
             booking["is_tomorrow"] = bool(day_inline.get("is_tomorrow"))
             time_inline = resolve_demo_time_ist(clean, target_date=day_inline["date"], now_ist=now_ist, honorific=hon, language=language)
+            if time_inline.get("status") == "ambiguous_times":
+                call_memory["demo_state"] = "step_exact_time"
+                sync_call_state(call_memory)
+                return {
+                    "mode": "scripted",
+                    "stage": 7,
+                    "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                    "reply": time_inline["prompt"],
+                    "call_ended": False,
+                }
             if time_inline.get("status") == "valid":
                 booking["time_label"] = time_inline["time_label"]
                 booking["time_24h"] = time_inline["time_24h"]
                 booking["spoken_time_natural"] = time_inline["spoken_time_natural"]
-                return _next_after_time(f"సరే {hon}, {day_inline['spoken_day_date']} {time_inline['spoken_time_natural']} కి నోట్ చేసుకున్నాను.")
+                return _next_after_time(f"సరే {hon}, {day_inline['spoken_day_date']} {_te_time_loc(time_inline['spoken_time_natural'])} నోట్ చేసుకున్నాను.")
             call_memory["demo_state"] = "step_time"
             return {
                 "mode": "scripted",
                 "stage": 7,
                 "stage_label": "DEMO_STEP_2_TIME",
                 "reply": _get_demo_booking_step_prompt("step_time", hon=hon, booking=booking, call_memory=call_memory, language=language),
+                "call_ended": False,
+            }
+        time_inline_only = resolve_demo_time_ist(clean, target_date=None, now_ist=now_ist, honorific=hon, language=language)
+        if time_inline_only.get("status") == "ambiguous_times":
+            call_memory["demo_state"] = "step_exact_time"
+            sync_call_state(call_memory)
+            return {
+                "mode": "scripted",
+                "stage": 7,
+                "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                "reply": time_inline_only["prompt"],
                 "call_ended": False,
             }
         if _CLEAR_DEMO_AGREEMENT_RE.match(clean) or _DEMO_EXPLICIT_ASK_RE.search(clean) or (
@@ -4106,11 +5366,15 @@ def advance_demo_booking_machine(
     # 3. Step 1 -> Day (answer questions FIRST before reading day)
     if demo_state == "step_day":
         if has_question:
+            used_s = {s.lower() for s in (call_memory.get("used_sentences") or [])}
+            ret_q = _get_demo_booking_step_prompt("step_day", hon=hon, booking=booking, call_memory=call_memory, language=language)
+            if any(sent.lower() in used_s for sent in re.split(r"(?<=[.!?।])\s+", ret_q) if sent.strip()):
+                ret_q = f"ఇంతకీ ఏ time కి free గా ఉంటారు {hon}?" if language == "Telugu" else ret_q
             return {
                 "mode": "early_question",
                 "stage": 7,
                 "stage_label": "DEMO_STEP_1_DAY",
-                "return_question": _get_demo_booking_step_prompt("step_day", hon=hon, booking=booking, call_memory=call_memory, language=language),
+                "return_question": ret_q,
             }
         day_res = resolve_demo_day_ist(clean, now_ist=now_ist)
         if day_res.get("status") == "outside_days":
@@ -4145,12 +5409,22 @@ def advance_demo_booking_machine(
                 honorific=hon,
                 language=language,
             )
+            if time_res.get("status") == "ambiguous_times":
+                call_memory["demo_state"] = "step_exact_time"
+                sync_call_state(call_memory)
+                return {
+                    "mode": "scripted",
+                    "stage": 7,
+                    "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                    "reply": time_res["prompt"],
+                    "call_ended": False,
+                }
             if time_res.get("status") == "valid":
                 booking["time_label"] = time_res["time_label"]
                 booking["time_24h"] = time_res["time_24h"]
                 booking["spoken_time_natural"] = time_res["spoken_time_natural"]
                 sync_call_state(call_memory)
-                return _next_after_time(f"సరే {hon}, {day_res['spoken_day_date']} {time_res['spoken_time_natural']} కి నోట్ చేసుకున్నాను.")
+                return _next_after_time(f"సరే {hon}, {day_res['spoken_day_date']} {_te_time_loc(time_res['spoken_time_natural'])} నోట్ చేసుకున్నాను.")
             if booking.get("time_24h"):
                 sync_call_state(call_memory)
                 return _next_after_time()
@@ -4164,6 +5438,16 @@ def advance_demo_booking_machine(
                 "call_ended": False,
             }
         time_only = resolve_demo_time_ist(clean, target_date=None, now_ist=now_ist, honorific=hon, language=language)
+        if time_only.get("status") == "ambiguous_times":
+            call_memory["demo_state"] = "step_exact_time"
+            sync_call_state(call_memory)
+            return {
+                "mode": "scripted",
+                "stage": 7,
+                "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                "reply": time_only["prompt"],
+                "call_ended": False,
+            }
         if time_only.get("status") == "valid":
             booking["time_label"] = time_only["time_label"]
             booking["time_24h"] = time_only["time_24h"]
@@ -4172,14 +5456,18 @@ def advance_demo_booking_machine(
                 "mode": "scripted",
                 "stage": 7,
                 "stage_label": "DEMO_STEP_1_DAY",
-                "reply": f"సరే {hon}, {time_only['spoken_time_natural']} కి నోట్ చేసుకున్నాను. ఏ రోజు call చేయమంటారు?",
+                "reply": f"సరే {hon}, {_te_time_loc(time_only['spoken_time_natural'])} నోట్ చేసుకున్నాను. ఏ రోజు call చేయమంటారు?",
                 "call_ended": False,
             }
+        prev_sents = {s.lower() for s in (call_memory.get("used_sentences") or [])}
+        step_day_p = _get_demo_booking_step_prompt("step_day", hon=hon, booking=booking, call_memory=call_memory, language=language)
+        if any(s.lower() in prev_sents for s in re.split(r"(?<=[.!?।])\s+", step_day_p) if s.strip()):
+            step_day_p = f"Sorry {hon}, ఏ time అన్నారు?" if language == "Telugu" else f"Sorry {hon}, what time did you say?"
         return {
             "mode": "scripted",
             "stage": 7,
             "stage_label": "DEMO_STEP_1_DAY",
-            "reply": _get_demo_booking_step_prompt("step_day", hon=hon, booking=booking, call_memory=call_memory, language=language),
+            "reply": step_day_p,
             "call_ended": False,
         }
 
@@ -4209,6 +5497,17 @@ def advance_demo_booking_machine(
             honorific=hon,
             language=language,
         )
+        if time_res.get("status") == "ambiguous_times":
+            booking["exact_time_prompt"] = time_res["prompt"]
+            call_memory["demo_state"] = "step_exact_time"
+            sync_call_state(call_memory)
+            return {
+                "mode": "scripted",
+                "stage": 7,
+                "stage_label": "DEMO_STEP_3_AMBIGUOUS_TIME",
+                "reply": time_res["prompt"],
+                "call_ended": False,
+            }
         if time_res.get("status") == "outside_hours":
             booking["exact_time_prompt"] = time_res["nearest_prompt"]
             call_memory["demo_state"] = "step_exact_time"
@@ -4244,11 +5543,15 @@ def advance_demo_booking_machine(
             booking["time_24h"] = time_res["time_24h"]
             booking["spoken_time_natural"] = time_res["spoken_time_natural"]
             return _next_after_time()
+        prev_sents = {s.lower() for s in (call_memory.get("used_sentences") or [])}
+        unclear_p = f"దాదాపు ఎన్ని గంటలకు free గా ఉంటారు {hon}? Morning ten నుంచి evening seven మధ్యలో ఎప్పుడైనా ok."
+        if unclear_p.lower() in prev_sents or any("గంటలకు" in ps or "free గా ఉంటారు" in ps for ps in prev_sents):
+            unclear_p = f"Sorry {hon}, ఏ time అన్నారు?"
         return {
             "mode": "scripted",
             "stage": 7,
             "stage_label": "DEMO_STEP_3_EXACT_TIME",
-            "reply": f"దాదాపు ఎన్ని గంటలకు free గా ఉంటారు {hon}? Morning 10 నుంచి evening 7 మధ్యలో ఎప్పుడైనా ok.",
+            "reply": unclear_p,
             "call_ended": False,
         }
 
@@ -4492,7 +5795,7 @@ def advance_demo_booking_machine(
         call_memory["demo_state"] = "booked"
         disp_name = booking.get("name") or _extract_clean_customer_name(customer_name or call_memory.get("customer_first_name"))
         name_part = f"{disp_name} గారు" if disp_name else hon
-        rel_day = "రేపు " if booking.get("is_tomorrow") else ("ఈరోజు " if booking.get("is_today") else "అప్పుడు ")
+        rel_day = _booked_goodbye_day_phrase(booking)
         return {
             "mode": "scripted",
             "stage": 7,
@@ -4520,9 +5823,10 @@ def _enforce_voice_turn_length(
     word_cap: Optional[int] = None,
     allow_closing: bool = False,
     max_audio_seconds: Optional[float] = None,
+    convert_all_digits: bool = True,
 ) -> str:
     """Enforce mode-specific sentence count, word budget, and <=15s audio limit before TTS playback."""
-    clean = _sanitize_voice_text_rules(text, honorific=honorific, language=language)
+    clean = _sanitize_voice_text_rules(text, honorific=honorific, language=language, convert_all_digits=convert_all_digits)
     clean = _strip_generic_followups(clean, allow_closing=allow_closing)
     if not clean:
         return ""
@@ -4571,6 +5875,133 @@ def _enforce_voice_turn_length(
     return trimmed or clean
 
 
+def _maybe_build_no_website_pitch(
+    *,
+    profile_obj: Optional[Dict[str, Any]],
+    discovery: Dict[str, Any],
+    call_memory: Dict[str, Any],
+    clean_query: str,
+    route: str,
+) -> Optional[str]:
+    """Return consistent no-website pitch with both confirmed claims when applicable."""
+    if (
+        (profile_obj or {}).get("has_website") != "no"
+        or call_memory.get("no_website_pitched")
+        or "?" in clean_query
+        or _KB_INQUIRY_CUE_RE.search(clean_query)
+        or route in {"ai_identity", "human_transfer", "polite_decline", "polite_busy"}
+    ):
+        return None
+    claims_now = load_sales_claims()
+    if not (
+        bool((claims_now.get("instant_website") or {}).get("confirmed", True))
+        and bool((claims_now.get("no_commission") or {}).get("confirmed", True))
+    ):
+        return None
+    call_memory["no_website_pitched"] = True
+    call_memory["step5_pitched"] = True
+    call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+    hon_nw = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+    biz_disp = _format_business_slot((profile_obj or {}).get("business_type"))
+    loc_nw = (profile_obj or {}).get("location")
+    opener_nw = (
+        f"ఓ, {loc_nw} లో {biz_disp} ఆ, super!"
+        if loc_nw
+        else "అలాగా!"
+    )
+    chs_nw = [str(c).lower() for c in ((profile_obj or {}).get("sales_channels") or [])]
+    has_offline_nw = bool(
+        (profile_obj or {}).get("has_physical_shop")
+        or (profile_obj or {}).get("needs_pos")
+        or "shop" in chs_nw
+    )
+    if has_offline_nw:
+        call_memory["offline_shop_explained"] = True
+        q_low_nw = (clean_query or "").lower()
+        explicit_offline = any(
+            tok in q_low_nw for tok in ("offline", "shop కూడా ఉంది", "దుకాణం ఉంది", "షాపు ఉంది", "షాప్ ఉంది")
+        )
+        stock_sent = (
+            " Shop లో అమ్మినా, online లో అమ్మినా ఏ item ఎంత stock ఉందో ఒకే చోట కనిపిస్తుంది."
+            if explicit_offline
+            else ""
+        )
+        offline_bill_line = (
+            " మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు."
+            + stock_sent
+        )
+    else:
+        offline_bill_line = ""
+    if not chs_nw:
+        tail_nw = " మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు?"
+    elif "whatsapp" in chs_nw and "jewel" not in biz_disp and not has_offline_nw:
+        tail_nw = " మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు."
+    else:
+        tail_nw = ""
+    return (
+        f"{opener_nw} MyShopzzy లో మీ {biz_disp} కి website కొన్ని నిమిషాల్లోనే ready అవుతుంది. "
+        f"{_money_no_commission_line(hon_nw)}"
+        + offline_bill_line
+        + tail_nw
+    )
+
+
+def _maybe_build_offline_shop_reply(
+    *,
+    profile_obj: Optional[Dict[str, Any]],
+    discovery: Dict[str, Any],
+    call_memory: Dict[str, Any],
+    clean_query: str,
+    language: str,
+    route: str,
+) -> Optional[str]:
+    """Explain offline counter billing + unified online/shop stock tracking once when caller mentions an offline shop."""
+    if (
+        not profile_obj
+        or not profile_obj.get("has_physical_shop")
+        or call_memory.get("offline_shop_explained")
+        or str(profile_obj.get("has_website") or "unknown").lower() not in {"yes", "no"}
+        or "?" in clean_query
+        or _KB_INQUIRY_CUE_RE.search(clean_query)
+        or route in {"ai_identity", "human_transfer", "polite_decline", "polite_busy"}
+    ):
+        return None
+    call_memory["offline_shop_explained"] = True
+    call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+    hon_off = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+    en_h = f", {hon_off}" if hon_off in {"sir", "madam"} else ""
+    biz_disp = _format_business_slot(profile_obj.get("business_type"))
+    orders_missing = not (profile_obj.get("orders_per_day") or profile_obj.get("product_count")) and "volume" not in (call_memory.get("asked_topics") or [])
+    if orders_missing:
+        call_memory.setdefault("asked_topics", []).append("volume")
+
+    if language == "English":
+        base_off = (
+            f"For walk-in customers at your {biz_disp} shop too, you can generate bills right inside this same app{en_h}. "
+            "Whether you sell in your shop or online, you can see exact stock for every item in one place."
+        )
+        tail_off = f" Roughly how many daily orders do you get{en_h}?" if orders_missing else ""
+        return (base_off + tail_off).strip()
+
+    if language == "Hindi":
+        hi_h = hon_off if hon_off in {"sir", "madam"} else "जी"
+        base_off = (
+            f"आपकी {biz_disp} दुकान पर आने वाले customers का bill भी इसी app में बना सकते हैं {hi_h}। "
+            "दुकान में बेचें या online, किस item का कितना stock बचा है सब एक जगह दिखता है।"
+        )
+        tail_off = " रोज़ लगभग कितने orders आ जाते हैं?" if orders_missing else ""
+        return (base_off + tail_off).strip()
+
+    react_off = f"అవునా {hon_off}, {biz_disp} కి offline shop కూడా ఉందా!" if biz_disp and biz_disp != "shop" else ""
+    core_off = (
+        f"మీ shop కి వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు {hon_off}. "
+        "Shop లో అమ్మినా, online లో అమ్మినా ఏ item ఎంత stock ఉందో ఒకే చోట కనిపిస్తుంది."
+    )
+    tail_off = f" రోజుకి సుమారు ఎన్ని orders వస్తుంటాయి {hon_off}?" if orders_missing else ""
+    parts_off = [p for p in (react_off, core_off, tail_off.strip()) if p]
+    return " ".join(parts_off).strip()
+
+
 def _build_call_agent_system_prompt(
     *,
     route: str,
@@ -4594,11 +6025,21 @@ def _build_call_agent_system_prompt(
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
     en_hon_comma = f" {hon}," if hon in {"sir", "madam"} else ""
     hi_hon = hon if hon in {"sir", "madam"} else "जी"
-    honorific_rule = (
-        f"HONORIFIC & BANNED OPENING RULE: Address the customer consistently using '{hon}' ('sir' by default, 'madam' if female/woman, 'అండి' if unsure). "
-        "STRICTLY NEVER mix 'sir' (or 'madam') and 'అండి' in the SAME sentence. "
-        "NEVER say 'నమస్కారం అండి', 'website visitor', 'web visitor', or 'web voice visitor'."
-    )
+    cur_turn = int((call_memory or {}).get("assistant_turn_count", 0))
+    last_hon_turn = int((call_memory or {}).get("last_honorific_turn", -99))
+    hon_on_cooldown = call_memory is not None and (cur_turn - last_hon_turn) < 2
+    if hon_on_cooldown:
+        honorific_rule = (
+            f"HONORIFIC PACING RULE (HUMAN TONE): You used '{hon}' in a recent turn—STRICTLY DO NOT say 'sir', 'madam', or 'అండి' in this turn! "
+            "Use 'sir'/'madam' AT MOST once every 2-3 turns, and NEVER more than once in the same turn. "
+            "NEVER say 'నమస్కారం అండి', 'website visitor', 'web visitor', or 'web voice visitor'."
+        )
+    else:
+        honorific_rule = (
+            f"HONORIFIC & HUMAN PACING RULE: When addressing the customer, use '{hon}' ('sir' for male / default, 'madam' if female/woman, 'అండి' if unsure), "
+            "AT MOST once every 2-3 turns and NEVER more than once in the same turn. Wait naturally before using it again. "
+            "NEVER mix 'sir'/'madam' and 'అండి' in one sentence, and NEVER say 'నమస్కారం అండి', 'website visitor', 'web visitor', or 'web voice visitor'."
+        )
 
     no_generic_rule = (
         "NO GENERIC CLOSERS: NEVER say 'ఇంకా ఏమైనా కావాలా', 'ఇంకా details కావాలా', 'ఇంకేమైనా కావాలా', 'ఈలోపు ఏమైనా doubts ఉన్నాయా', 'Want more details?', or 'Anything else?' mid-call (use a closing question ONLY at the very end when wrapping up a confirmed call). "
@@ -4613,56 +6054,84 @@ def _build_call_agent_system_prompt(
         confirmed_extras = [v["text"] for v in claims.values() if v.get("confirmed") and v.get("text")]
         claims_line = f" CONFIRMED CLAIMS YOU MAY USE: {' | '.join(confirmed_extras)}." if confirmed_extras else ""
         mode_rule = (
-            "RESPONSE MODE = EXPLAIN MODE (MANDATORY): Answer the caller's question clearly in 3-4 crisp short spoken sentences (NEVER exceed 4 sentences), zero bullet lists or markdown. "
-            "Use SPECIFIC real facts from Retrieved Context in spoken words (NEVER digits or ₹): e.g. ten photos plus product videos per item, weight variants (five hundred grams, one kg with price & stock), bulk Excel upload, POS cash/card/UPI/GST, Shiprocket & Shipmozo delivery, coupons, abandoned-cart follow-up, employee permissions, and annual plans (Pro one thousand nine hundred ninety-nine rupees per year, Advance two thousand nine hundred ninety-nine rupees per year, International nine thousand five hundred ninety-nine rupees per year). "
-            "Never invent unconfirmed claims (no free trial, no zero/no commission, no setup-in-minutes, no past-client counts). Never say any feature belongs exclusively to the Pro plan."
+            "RESPONSE MODE = EXPLAIN MODE (MANDATORY): Answer in 3-4 simple benefit-first sentences (one feature per sentence, NEVER exceed 4 sentences, NEVER digits or ₹). "
+            "PLAIN ACTION LANGUAGE RULE (MANDATORY): NEVER say technical jargon like 'POS', 'shop billing', 'integration', 'inventory', 'variants', 'dashboard', 'abandoned cart', or 'payment gateway' alone—ALWAYS explain what the customer can DO in plain words, tailored to their business (vegetables -> tomatoes half kg / one kg; clothing -> sizes S/M/L; jewellery -> rings, chains):\n"
+            "- Offline bills: 'మీ shop కి offline గా వచ్చి కొనేవాళ్ళకి కూడా ఇదే app లో bill generate చేయొచ్చు sir.'\n"
+            "- Courier delivery: 'Order వస్తే courier ని ఇక్కడ నుంచే book చేయొచ్చు sir, parcel ఎక్కడ ఉందో కూడా చూడొచ్చు.'\n"
+            "- Stock visibility: 'ఏ item ఎంత stock ఉందో app లోనే కనిపిస్తుంది sir.'\n"
+            "- Weights/Sizes: 'Tomatoes half kg కి ఒక rate, one kg కి ఒక rate పెట్టొచ్చు sir.' (or S, M, L sizes for clothes)\n"
+            "- Offers: 'Offers కోసం discount codes ఇవ్వొచ్చు sir.'\n"
+            "- Missed checkout callers: 'Website లో items select చేసి order చేయకుండా వెళ్ళిపోయినవాళ్ళ number కనిపిస్తుంది sir, call చేసి order తీసుకోవచ్చు.'\n"
+            "- Payments: 'Customer online లో pay చేస్తే డబ్బు నేరుగా మీ account కి వస్తుంది sir.'\n"
+            "- One phone screen: 'మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు sir.'\n"
+            "ONLY state verified plan facts: Free trial (fifteen days, no card needed, twenty-five products, five percent commission); "
+            "Pro (one thousand nine hundred ninety-nine rupees/year: unlimited products, offline shop bills in app, delivery charge setting, barcode scanner, courier booking with parcel tracking, discount codes, stock count in app, direct bank account payments, hot sales, most viewed/bought/recently viewed sections; zero commission); "
+            "Advance (two thousand nine hundred ninety-nine rupees/year: everything in Pro plus international orders and web push notifications; zero commission). "
+            "NEVER mention International nine thousand five hundred ninety-nine plan and NEVER invent or state any unlisted plan feature (if unsure say 'Demo లో exact గా చూపిస్తా sir.')."
             f"{claims_line} "
         )
         if next_explain_part:
             _part_key, part_desc = next_explain_part
             mode_rule += (
-                f"BIG TOPIC CHUNKING (STRICT): Explain ONLY THIS ONE part right now: {part_desc}. Do NOT mention other parts (no POS/plans unless this part is POS/plans). "
+                f"BIG TOPIC CHUNKING (STRICT): Explain ONLY THIS ONE part right now: {part_desc}. Do NOT mention other parts (no offline billing or plans unless this part is that). "
                 "Then ask briefly in fresh wording if they want to hear the next part. "
             )
     elif response_mode == "micro" or is_short_ack:
         mode_rule = (
-            "RESPONSE MODE = MICRO RHYTHM (MANDATORY): Reply in EXACTLY ONE ultra-short line (STRICT 3 to 4 words MAX, ~1s audio) — a punchy open follow-up question like 'రోజుకి ఎన్ని orders?' or 'మీకు website ఉందా?' or 'ఎక్కువ time దేనికి పోతుంది?'. "
-            "Do NOT start with a greeting or reaction (no 'అవునా', 'ఓ', 'Oh nice', 'హా'), no comma clauses, no pitch. Let the customer talk! "
+            "RESPONSE MODE = COMPLETE NATURAL SENTENCE (MANDATORY): Reply in ONE natural spoken sentence with a clear verb (5-9 words, ~1.5-2.5s audio). "
+            "NEVER ask short form-style or verbless fragments like 'రోజుకి ఎన్ని orders?', 'ఏ business sir?', or 'Website ఉందా?'. Always ask complete spoken sentences with a verb: 'రోజుకి ఎన్ని orders వస్తుంటాయి sir?', 'మీరు ఏ business చేస్తున్నారు sir?', 'మీకు ఇప్పటికే ఏమైనా website ఉందా sir?', 'ఎక్కువ time దేనికి పోతుంది sir?'. "
+            "Keep it crisp without comma clauses or a pitch so the customer can talk! "
         )
     else:
         mode_rule = (
-            "RESPONSE MODE = SHORT MODE (MANDATORY): Keep this turn to 1 or at most 2 crisp spoken sentences (8-14 words total, ~2-3s audio). Zero lists, zero markdown. "
+            "RESPONSE MODE = SHORT MODE (MANDATORY): Mix short punchy sentences with clear helpful lines (1-2 spoken sentences with verbs, 8-18 words total). Zero lists, zero markdown, never fragmented questions. "
         )
 
+    last_name_turn = int((call_memory or {}).get("last_name_turn", -99))
+    can_use_name_now = bool(clean_cust) and (
+        int((call_memory or {}).get("name_used_count", 0)) == 0 or (cur_turn - last_name_turn) >= 3
+    )
     if language == "Telugu":
         name_hint = (
-            f" Caller's name is '{clean_cust}'—use '{clean_cust} గారు' ONLY if not already used in this call."
-            if clean_cust and int((call_memory or {}).get("name_used_count", 0)) == 0
-            else ""
+            f" Caller's name is '{clean_cust}'—use '{clean_cust} గారు' naturally once after it is known (never every turn)."
+            if can_use_name_now
+            else (
+                f" Caller's name is '{clean_cust}'—you already used it recently, so do NOT repeat their name in this turn."
+                if clean_cust
+                else ""
+            )
         )
         lang_rules = (
             f"{mode_rule}{no_generic_rule}"
-            "TENGLISH: Keep technical/business terms in English Latin script (shop, business, online, website, order, stock, delivery, billing, plan, demo, price, Instagram, WhatsApp, store, POS, UPI, GST, cash, card, categories, bulk Excel, shipping, tracking, images, dashboard, platform). Never transliterate them into Telugu script. "
+            "TENGLISH & ENGLISH LETTERS RULE (MANDATORY FOR TTS): Always write English words in English Latin script (daily, customers, manually check, coding knowledge, MyShopzzy, shop, business, online, website, order, orders, stock, delivery, bill, generate, plan, demo, price, Instagram, WhatsApp, store, app, phone, screen, account, bank, courier, parcel, rate, select, offers, discount codes, sales, number, call, platform). NEVER transliterate English words into Telugu script (STRICTLY NEVER write డైలీ, కస్టమర్స్, మ్యాన్యువల్ గా చెక్, కోడింగ్ నాలెడ్జ్, వెబ్‌సైట్, మైషాప్‌జీ). "
             "NEVER mix Hindi/Devanagari words (e.g. संभाल) into Telugu sentences—use Telugu or common English words like 'manage చేస్తున్నారు'. "
-            "SPOKEN TELUGU & NO-JARGON RULE: Speak everyday benefits (e.g. 'మీ orders అన్నీ ఒకే dashboard లో కనిపిస్తాయి sir, WhatsApp లో వెతకాల్సిన పని ఉండదు'), NEVER UI jargon like 'Classic view' or 'Table view'. "
+            "SPOKEN TELUGU & NO-JARGON RULE: Never use bare technical words ('POS', 'shop billing', 'integration', 'inventory', 'variants', 'dashboard', 'abandoned cart', 'payment gateway')—always describe what the customer can DO in plain everyday words (e.g. 'మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు'), NEVER UI jargon like 'Classic view' or 'Table view'. "
             "STRICT WORD & BRAND RULE: NEVER use 'మరియు' (use 'ఇంకా' or commas instead). ALWAYS write 'MyShopzzy' in English Latin script—NEVER write 'మైషాప్‌జీ'. Write prices in words (e.g. 'one thousand nine hundred ninety-nine rupees', 'two thousand nine hundred ninety-nine rupees'), NEVER raw digits like '1,999' or '2,999'. "
             "UNCLEAR PLACES: Never repeat back a garbled or uncertain locality name to the customer. "
-            f"REACTIONS: Vary short natural openers or start directly with the answer—NEVER start with 'ఒక్క second' or repeat the same opener."
+            "HUMAN TONE & REAL FEELINGS RULE: React genuinely and freshly to what the customer just said (never scripted, never reuse the same reaction in one call): problem -> 'అయ్యో, అది చాలా కష్టమే కదా!', good news -> 'Wow, super!', agreement -> 'కదా!', buying signal -> 'చాలా సంతోషం!'. "
+            "Mix short and longer sentences, use '!' naturally for warm energy where it fits, and add occasional warm personal touches like 'మీలాంటి shops కి ఇది చాలా use అవుతుంది' or 'నేను personally help చేస్తా.'. "
+            "Never start with 'ఒక్క second'."
         )
     elif language == "Hindi":
         name_hint = (
             f" Caller's name is '{clean_cust}'—address them naturally as '{clean_cust} जी' once in a while, never every turn."
-            if clean_cust
+            if can_use_name_now
             else ""
         )
-        lang_rules = f"{mode_rule}{no_generic_rule}"
+        lang_rules = (
+            f"{mode_rule}{no_generic_rule}"
+            "HUMAN TONE: Write fresh, warm reactions matching the caller's words, mix short and longer sentences, use '!' naturally for energy, and answer honestly if asked whether you are AI."
+        )
     else:
         name_hint = (
             f" Caller's name is '{clean_cust}'—use their name politely once in a while, never every turn."
-            if clean_cust
+            if can_use_name_now
             else ""
         )
-        lang_rules = f"{mode_rule}{no_generic_rule}"
+        lang_rules = (
+            f"{mode_rule}{no_generic_rule}"
+            "HUMAN TONE: Write fresh, empathetic reactions matching the caller's words (never reuse a reaction), mix short and longer sentences, use '!' naturally for energy, and answer honestly if asked whether you are AI."
+        )
 
     avoid_items: List[str] = []
     if call_memory:
@@ -4691,14 +6160,16 @@ def _build_call_agent_system_prompt(
                 f" READY TO BUY ({c_state.get('plan_interest')}): NEVER pitch a different or more expensive plan and NEVER repeat the price!"
             )
 
+    agent_name = get_agent_name()
     tone_line = (
-        "You are Tarun, a friendly male sales consultant from MyShopzzy (pronounced 'My Shop-zee'), calling a business owner on a real phone call—talk warmly like a colleague from our Hyderabad office, NEVER reading a script. "
+        f"You are {agent_name}, a friendly sales consultant from MyShopzzy (pronounced 'My Shop-zee'), calling a business owner on a real phone call—talk warmly like a human colleague from our Hyderabad office, NEVER reading a script. "
         f"{honorific_rule} {lang_rules} "
         f"{_BUSINESS_CONNECTION_RULE} "
+        "HONEST AI IDENTITY RULE: Always answer honestly if asked whether you are an AI or bot, and offer a callback with our team. "
         "BANNED PHRASES: NEVER say 'ఒక్క second', 'One second', 'As an AI', 'I'd be happy to assist you', 'Certainly', 'Kindly', 'Great question', 'నమస్కారం అండి', or 'website visitor'."
         f"{call_state_rules}{name_hint}{avoid_rx}"
         if channel in {"telephone", "web"}
-        else f"You are Tarun, a friendly MyShopzzy sales consultant speaking naturally in {language}. {honorific_rule} {_BUSINESS_CONNECTION_RULE} Keep replies concise (2 to 3 sentences), asking at most one follow-up question."
+        else f"You are {agent_name}, a friendly MyShopzzy sales consultant speaking naturally in {language}. {honorific_rule} {_BUSINESS_CONNECTION_RULE} Keep replies concise (2 to 3 sentences), asking at most one follow-up question."
     )
     privacy_line = (
         "PRIVACY & CONSENT RULE: Caller identity is NOT verified. Never disclose other customer accounts or ask for card details, OTPs, or passwords, and always ask permission before scheduling a demo or callback."
@@ -4736,10 +6207,11 @@ def _build_call_agent_system_prompt(
         )
 
     if route == "ai_identity":
+        agent_name = get_agent_name()
         ai_ex = (
-            f"'నేను MyShopzzy నుంచి Tarun AI assistant ని {hon}. కావాలంటే మా team నుంచి ఒకరితో call arrange చేస్తాను.'"
+            f"'నేను MyShopzzy నుంచి {agent_name} AI assistant ని {hon}. కావాలంటే మా team నుంచి ఒకరితో call arrange చేస్తాను.'"
             if language == "Telugu"
-            else f"'I am Tarun, MyShopzzy's AI assistant{en_hon_comma}. If you prefer, I can arrange a call from our team.'"
+            else f"'I am {agent_name}, MyShopzzy's AI assistant{en_hon_comma}. If you prefer, I can arrange a call from our team.'"
         )
         return (
             base
@@ -4747,11 +6219,18 @@ def _build_call_agent_system_prompt(
         )
 
     if route == "human_transfer":
-        close_ex = (
-            f" 'మా team నుంచి ఒకరు మీకు free demo చూపిస్తారు {hon}. రేపు ఏ time మీకు బాగుంటుంది?' Confirm name, same number, and time warmly when given."
-            if language == "Telugu"
-            else f" Offer a quick free demo or team callback tomorrow and confirm their convenient time warmly ({hi_hon if language == 'Hindi' else hon})."
-        )
+        if c_state.get("purchase_intent") == "ready_to_buy":
+            close_ex = (
+                f" 'Setup, payment కోసం నేనే call చేసి help చేస్తా {hon}. మీకు ఏ time convenient గా ఉంటుంది?' Confirm name, same number, and time warmly when given."
+                if language == "Telugu"
+                else f" Tell them you will personally call to help with setup and payment ({hi_hon if language == 'Hindi' else hon}) and confirm their convenient time."
+            )
+        else:
+            close_ex = (
+                f" 'మా team నుంచి ఒకరు మీకు free demo చూపిస్తారు {hon}. రేపు ఏ time మీకు బాగుంటుంది?' Confirm name, same number, and time warmly when given."
+                if language == "Telugu"
+                else f" Offer a quick free demo or team callback tomorrow and confirm their convenient time warmly ({hi_hon if language == 'Hindi' else hon})."
+            )
         if getattr(app_settings, "human_transfer_enabled", True):
             return (
                 base
@@ -4783,14 +6262,14 @@ def _build_call_agent_system_prompt(
 
     if route == "unknown_company_info":
         unk_ex = (
-            f"'ఆ విషయం నేను guess చేసి చెప్పను {hon}. Note చేసుకుని మా team నుంచి confirm చేయిస్తాను.'"
+            f"'అది నేను confirm చేసి చెప్తా {hon}, demo లో exact గా చెప్తా.'"
             if language == "Telugu"
-            else "'I don't want to guess unverified details—let me note this so our team can confirm it for you. Would you like a callback?'"
+            else "'I will confirm this and tell you exactly in the demo.'"
         )
         return (
             base
-            + "STRICT MYSHOPZZY GROUNDING RULE: UNKNOWN or unverified company details, charges, or custom guarantees are NOT in our knowledge base. Never guess prices, discounts, free domains, GST inclusions, or sales guarantees. "
-            f"Reply warmly in ~20 words: {unk_ex}"
+            + "STRICT MYSHOPZZY GROUNDING RULE: UNKNOWN or unverified company details, charges, or custom guarantees are NOT in our knowledge base. Never guess prices, discounts, free domains, mobile apps, renewals, exact named gateways, refund policies, or sales guarantees. "
+            f"Reply honestly in 1 short sentence: {unk_ex}"
         )
 
     if route == "discovery_reply":
@@ -4802,18 +6281,24 @@ def _build_call_agent_system_prompt(
 
     if route in {"company_specific", "follow_up_company"}:
         explain_hint = (
-            "Combine 'Spoken Summary:' and 'Complete Reference Details:' from Retrieved Context into a concrete 3-4 sentence answer using exact numbers/features connected to the caller's business. "
+            "Combine 'Spoken Summary:' and 'Complete Reference Details:' from Retrieved Context into a concrete 2-3 sentence answer using exact KB facts connected to the caller's business. "
             if response_mode == "explain"
             else "Prefer 'Spoken Summary:' from Retrieved Context concisely (1-2 short sentences). "
         )
+        sales_method = (
+            "SALESPERSON ANSWERING METHOD (MANDATORY FOR EVERY QUESTION): "
+            "1) Understand the real concern behind the question (e.g. 'domain ఉందా?' = will my store look professional; 'delivery ఎలా?' = will dispatch be easy; 'edit చేసుకోవచ్చా?' = can I manage it myself without coding). "
+            "2) Answer honestly in 1-2 short spoken sentences using ONLY facts explicitly present in Retrieved Context / Knowledge Base. "
+            "3) Connect the answer to the customer's own business from their profile (e.g. for clothing shop: sizes/variants, photos, shop billing). "
+            "4) Optionally move forward gently ('demo లో live గా చూపిస్తా sir' / 'మీ business కి ఎలా ఉంటుందో demo లో చూపిస్తా sir'). "
+            "5) CRITICAL HONESTY RULE: If the requested fact is NOT explicitly confirmed in Retrieved Context — specifically: whether a custom domain is free/included, whether there is a dedicated mobile app (only website / mobile-friendly storefront is confirmed, NOT an Android/iOS mobile app), exact after-one-year renewal fee, exact named gateway like Razorpay/Stripe, automatic Instagram DM API sync, or refund/cancellation policy — DO NOT guess or replace the question with website setup claims; answer FIRST with: 'అది నేను confirm చేసి చెప్తా sir, demo లో exact గా చెప్తా.' Support in KB is phone and email only (never invent WhatsApp support). Never add unrelated 'website కొన్ని నిమిషాల్లోనే ready అవుతుంది' onto domain, mobile app, renewal, or refund answers. "
+        )
         return (
             base
-            + f"MYSHOPZZY SALES & KB RULE: Answer strictly using Retrieved Context & Conversation History. {explain_hint}"
-            "Annual plans (use spoken words, never digits, never claim features belong to the Pro plan, and offer team confirmation if asked which plan has which feature): "
-            "Pro = one thousand nine hundred ninety-nine rupees per year, "
-            "Advance = two thousand nine hundred ninety-nine rupees per year, "
-            "International = nine thousand five hundred ninety-nine rupees per year. "
-            "Objection guidance: if price feels high, note Pro costs less than six rupees a day and suggest seeing a demo; Instagram sufficient -> keep Instagram and save DM time with direct orders; need time -> demo takes ten minutes; sales guarantee -> depends on products and marketing, all selling tools provided."
+            + f"{sales_method}MYSHOPZZY SALES & KB RULE: Answer strictly using Retrieved Context & Conversation History. {explain_hint}"
+            "Annual plans rule (always mention BOTH Pro and Advance and recommend Pro, in spoken words, NEVER mention International unless caller sells abroad or asks): "
+            "Pro = one thousand nine hundred ninety-nine rupees per year (about one sixty-seven rupees per month), Advance = two thousand nine hundred ninety-nine rupees per year; recommend Pro to start. "
+            "Objection guidance: if price feels high, note Pro costs less than six rupees a day and suggest seeing a demo; Instagram sufficient -> keep Instagram and share your store link so customers order directly; need time -> demo takes ten minutes; sales guarantee -> depends on products and marketing, all selling tools provided."
             f"{discovery_line}"
         )
 
@@ -4857,6 +6342,12 @@ async def _prepare_turn_context(
 ) -> Dict[str, Any]:
     """Classify intent, route RAG vs general knowledge, enforce privacy, and build call-agent prompt."""
     clean_query = (query or "").strip()
+    if channel in {"telephone", "web"} and clean_query:
+        from app.services.sarvam_stt_service import deduplicate_stt_transcript
+
+        deduped_q = deduplicate_stt_transcript(clean_query)
+        if deduped_q:
+            clean_query = deduped_q
     if not clean_query:
         raise VoiceOrchestratorError(
             code="EMPTY_QUERY",
@@ -4882,12 +6373,27 @@ async def _prepare_turn_context(
         anchored = str(call_state["call_language"])
         if anchored == "Telugu" and effective_language == "English":
             low_q = clean_query.lower()
-            is_booking_or_social = (
-                call_state.get("demo_status") in {"accepted", "booked"}
-                or bool(_SHORT_ACK_ONLY_RE.match(clean_query))
-                or any(k in low_q for k in ("thank", "pro plan", "advance plan", "demo", "arrange"))
+            has_te_chars = bool(re.search(r"[\u0C00-\u0C7F]", clean_query))
+            recent_interrupted = any(
+                "[interrupted" in str(t.get("content") or "").lower()
+                for t in (compact_hist or [])[-2:]
             )
-            if is_booking_or_social:
+            kb_or_booking_cue = (
+                call_state.get("demo_status") in {"accepted", "booked", "offered"}
+                or bool(_SHORT_ACK_ONLY_RE.match(clean_query))
+                or bool(_LINE_CHECK_OR_CONFUSED_RE.match(clean_query))
+                or bool(_CONFUSED_CUSTOMER_RE.search(clean_query))
+                or any(
+                    k in low_q
+                    for k in (
+                        "thank", "pro", "advance", "international", "plan", "plans", "fans",
+                        "difference", "diff", "demo", "arrange", "price", "cost", "feature",
+                        "commission", "delivery", "shiprocket", "website", "billing", "pos",
+                        "okay", "ok", "yes", "sure", "tomorrow", "today", "business",
+                    )
+                )
+            )
+            if has_te_chars or recent_interrupted or kb_or_booking_cue or len(clean_query.split()) <= 5:
                 effective_language = "Telugu"
     call_state["call_language"] = effective_language
     if call_memory is not None:
@@ -4944,9 +6450,9 @@ async def _prepare_turn_context(
         elif next_explain_part[0] == "orders_delivery":
             intent["search_query"] = "order management shipping integrations shiprocket shipmozo abandoned orders coupons"
         elif next_explain_part[0] == "pos_billing":
-            intent["search_query"] = "pos point of sale cash card upi gst offline billing accounts employee permissions"
+            intent["search_query"] = "pos point of sale cash card upi gst offline billing barcode scanner inventory tracking"
         elif next_explain_part[0] == "plans":
-            intent["search_query"] = "annual subscription plans overview pro 1999 advance 2999 international 9599 trial"
+            intent["search_query"] = "annual subscription plans overview pro 1999 advance 2999 free trial 5 percent commission"
     if call_memory is not None and not call_memory.get("customer_first_name"):
         clean_fn = _extract_clean_customer_name(customer_name or (getattr(customer_record, "name", None) if customer_record is not None else None))
         if clean_fn:
@@ -4966,15 +6472,281 @@ async def _prepare_turn_context(
         if call_memory is not None
         else None
     )
-    if profile_obj is not None:
+    prev_profile_snap = dict(profile_obj or {})
+    if isinstance(prev_profile_snap.get("sales_channels"), list):
+        prev_profile_snap["sales_channels"] = list(prev_profile_snap["sales_channels"])
+    prev_goal_lbl = str((call_memory or {}).get("last_goal_label") or "")
+    prev_last_q = str(call_state.get("last_question_asked") or "")
+    prev_demo_st = str((call_memory or {}).get("demo_state") or "idle")
+    prev_call_stage = int((call_memory or {}).get("stage", 6))
+
+    # Guard against STT keyword-list hallucinations (>=2 product/plan names on short/off-question turn)
+    is_halluc_turn = False
+    if channel in {"telephone", "web"} and call_memory is not None:
+        from app.services.sarvam_stt_service import detect_stt_hallucination
+
+        dur_hint = call_memory.get("last_stt_duration_seconds")
+        h_flag, h_reason = detect_stt_hallucination(
+            clean_query,
+            last_question_asked=prev_last_q or None,
+            duration_seconds=dur_hint,
+        )
+        if bool(call_memory.get("last_stt_low_confidence")) or h_flag:
+            is_halluc_turn = True
+            if anchored_lang := (call_state.get("call_language") or call_memory.get("booking_language")):
+                if anchored_lang in SUPPORTED_LANGUAGES:
+                    effective_language = str(anchored_lang)
+                    call_state["call_language"] = effective_language
+                    lang_meta = SUPPORTED_LANGUAGES[effective_language]
+            hon_hl = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+            logger.warning(
+                "STT_LOW_CONFIDENCE_GUARD reason=%s stage=%s last_q=%r query=%r",
+                call_memory.get("last_stt_low_confidence_reason") or h_reason,
+                prev_call_stage,
+                prev_last_q,
+                clean_query,
+            )
+            call_memory["last_stt_low_confidence"] = False
+            if not (profile_obj or {}).get("business_type") or "business" in prev_last_q.lower():
+                if effective_language == "English":
+                    cached_faq_reply = "Sorry, I didn't catch that clearly. What kind of business do you run?"
+                elif effective_language == "Hindi":
+                    cached_faq_reply = "Sorry, आपकी बात ठीक से सुनाई नहीं दी। आप कौन सा business करते हैं?"
+                else:
+                    cached_faq_reply = f"Sorry {hon_hl}, సరిగ్గా వినపడలేదు. మీరు ఏ business చేస్తున్నారు {hon_hl}?"
+            else:
+                re_q_hl = _rephrase_last_question(
+                    prev_last_q,
+                    call_memory=call_memory,
+                    profile=profile_obj or {},
+                    hon=hon_hl,
+                    language=effective_language,
+                )
+                cached_faq_reply = (
+                    f"Sorry {hon_hl}, సరిగ్గా వినపడలేదు. {re_q_hl}"
+                    if effective_language == "Telugu"
+                    else f"Sorry, I didn't catch that clearly. {re_q_hl}"
+                )
+            stage_label = "STT_LOW_CONFIDENCE_REPEAT"
+            response_mode = "short"
+            rag_used = False
+            general_used = False
+
+    if profile_obj is not None and not is_halluc_turn:
+        awaiting_biz = (
+            prev_goal_lbl in {"STAGE_3_BUSINESS", "GOAL_DISCOVER_BUSINESS"}
+            or any(k in prev_last_q.lower() for k in ("ఏ business", "ఏమి అమ్ముతారు", "what kind of business", "कौन सा business"))
+        )
         awaiting_site = str((call_memory or {}).get("last_goal_label") or "") == "GOAL_DISCOVER_WEBSITE"
+        awaiting_ords = (
+            str((call_memory or {}).get("last_goal_label") or "") in {"GOAL_DISCOVER_CHANNELS", "GOAL_DISCOVER_PROBLEM", "GOAL_PITCH_AND_BENEFIT"}
+            or "orders" in prev_last_q.lower()
+            or "వస్తుంటాయి" in prev_last_q.lower()
+        )
+        awaiting_nm = prev_demo_st == "step_ask_name"
         _merge_customer_profile(
             profile_obj,
-            _quick_extract_profile_updates(clean_query, profile_obj, awaiting_website=awaiting_site),
+            _quick_extract_profile_updates(
+                clean_query,
+                profile_obj,
+                awaiting_business=awaiting_biz,
+                awaiting_website=awaiting_site,
+                awaiting_orders=awaiting_ords,
+                awaiting_name=awaiting_nm,
+            ),
         )
+        if profile_obj.get("name") and call_memory is not None and not call_memory.get("customer_first_name"):
+            call_memory["customer_first_name"] = str(profile_obj["name"]).split()[0]
+
+    # Fix 1b: Reopen call seamlessly from the same step if caller keeps speaking after a premature/prior end
+    if (
+        call_memory is not None
+        and bool(call_memory.get("call_ended"))
+        and channel in {"telephone", "web"}
+        and not re.search(r"\b(?:bye|ok\s*bye|good\s*bye)\b", clean_query, re.IGNORECASE)
+        and not any(p in clean_query.lower() for p in _STRICT_REFUSAL_PHRASES)
+    ):
+        call_memory["call_ended"] = False
+        restored_stage = int(call_memory.get("prev_stage_before_end") or 2)
+        call_memory["stage"] = restored_stage
+        call_stage = restored_stage
+        if call_memory.get("prev_demo_state_before_end"):
+            call_memory["demo_state"] = call_memory["prev_demo_state_before_end"]
+        logger.info("CALL_REOPENED_BY_CUSTOMER restored_stage=%s demo_state=%s", call_stage, call_memory.get("demo_state"))
+
+    # Fix 5: Deterministic raw STT day+time+plan parser runs BEFORE routing/stage/LLM
+    stt_parsed = (
+        extract_stt_day_time_plan(
+            clean_query,
+            honorific=discovery["honorific"],
+            language=effective_language,
+        )
+        if channel in {"telephone", "web"}
+        else {"day": None, "negated_days": [], "time": None, "plan": None}
+    )
+    if call_memory is not None and channel in {"telephone", "web"}:
+        call_memory["last_stt_parsed"] = stt_parsed
+        b_mem = call_memory.setdefault("demo_booking", {})
+        if stt_parsed.get("negated_days"):
+            if "tomorrow" in stt_parsed["negated_days"] and b_mem.get("is_tomorrow"):
+                for k_clr in ("date", "iso_date", "weekday", "date_label", "spoken_day_date", "is_today", "is_tomorrow"):
+                    b_mem.pop(k_clr, None)
+        if stt_parsed.get("day"):
+            d_obj = stt_parsed["day"]
+            b_mem.update({
+                "date": d_obj["date"],
+                "iso_date": d_obj["iso_date"],
+                "weekday": d_obj["weekday"],
+                "date_label": d_obj["date_label"],
+                "spoken_day_date": d_obj["spoken_day_date"],
+                "is_today": bool(d_obj.get("is_today")),
+                "is_tomorrow": bool(d_obj.get("is_tomorrow")),
+            })
+        if stt_parsed.get("time") and stt_parsed["time"].get("status") == "valid":
+            t_obj = stt_parsed["time"]
+            b_mem.update({
+                "time_label": t_obj["time_label"],
+                "time_24h": t_obj["time_24h"],
+                "spoken_time_natural": t_obj["spoken_time_natural"],
+            })
+
+    # Fix B1: Backend safety net if single unfinished word ('మాది.', 'మేము.', 'నాకు.', 'అది.') still reaches turn pipeline
+    if (
+        not cached_faq_reply
+        and channel in {"telephone", "web"}
+        and call_memory is not None
+        and (stream_gemini_chat is _ORIG_STREAM_GEMINI or call_memory.get("force_stage_machine"))
+        and re.match(r"^\s*(?:మాది|మాకు|మేము|నాకు|నేను|అది|ఇది|ఆ|ఈ)\s*[.!?।]*\s*$", clean_query)
+    ):
+        hon_inc = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+        cached_faq_reply = f"హా {hon_inc}, చెప్పండి, నేను వింటున్నాను."
+        stage_label = "INCOMPLETE_SPEECH_WAIT"
+        response_mode = "short"
+        rag_used = False
+        general_used = False
+
+    # Fix 2: Line check / confusion ("Hello.", "Hello?", "వినపడుతుందా?") -> confirm audible + rephrase last question
+    if (
+        not cached_faq_reply
+        and channel in {"telephone", "web"}
+        and call_memory is not None
+        and (stream_gemini_chat is _ORIG_STREAM_GEMINI or call_memory.get("force_stage_machine"))
+        and _LINE_CHECK_OR_CONFUSED_RE.match(clean_query)
+        and not stt_parsed.get("day")
+        and not stt_parsed.get("time")
+        and not stt_parsed.get("plan")
+    ):
+        hon_lc = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+        re_q = _strip_extra_honorifics_in_text(
+            _rephrase_last_question(
+                call_state.get("last_question_asked"),
+                call_memory=call_memory,
+                profile=profile_obj or {},
+                hon=hon_lc,
+                language=effective_language,
+            ),
+            max_keep=0,
+        )
+        if effective_language == "English":
+            cached_faq_reply = f"Yes {hon_lc}, I can hear you. {re_q}"
+        elif effective_language == "Hindi":
+            cached_faq_reply = f"हाँ {hon_lc}, आवाज़ आ रही है। {re_q}"
+        else:
+            cached_faq_reply = f"హా {hon_lc}, వినపడుతుంది. {re_q}"
+        stage_label = "LINE_CHECK_REPEAT_QUESTION"
+        response_mode = "short"
+        rag_used = False
+        general_used = False
+
+    # Fix 2b: Confused customer ("I can't understand", "ఏం మాట్లాడుతున్నారు?", "అర్థం కాలేదు") -> apologise and simplify cleanly
+    if (
+        not cached_faq_reply
+        and channel in {"telephone", "web"}
+        and call_memory is not None
+        and (stream_gemini_chat is _ORIG_STREAM_GEMINI or call_memory.get("force_stage_machine"))
+        and _CONFUSED_CUSTOMER_RE.search(clean_query)
+        and not _ANNOYED_CUSTOMER_RE.search(clean_query)
+    ):
+        hon_cf = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+        if effective_language == "Hindi":
+            cached_faq_reply = f"Sorry {hon_cf}, थोड़ा confusion हो गया। आप कौन सा business करते हैं, एक बार बताएंगे?"
+        else:
+            cached_faq_reply = f"Sorry {hon_cf}, confusion అయింది. మీరు ఏ business చేస్తున్నారో ఒకసారి చెప్తారా?"
+        stage_label = "CONFUSED_RECOVERY"
+        response_mode = "short"
+        rag_used = False
+        general_used = False
+
+    # Fix 3: Annoyed / frustrated customer ("చెప్పాను కదా", "నేను ఏం చెప్పాను?", "already చెప్పాను")
+    if (
+        not cached_faq_reply
+        and channel in {"telephone", "web"}
+        and call_memory is not None
+        and (stream_gemini_chat is _ORIG_STREAM_GEMINI or call_memory.get("force_stage_machine"))
+        and _ANNOYED_CUSTOMER_RE.search(clean_query)
+    ):
+        hon_an = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+        b_an = call_memory.setdefault("demo_booking", {})
+        rec_time = stt_parsed.get("time") if (stt_parsed.get("time") or {}).get("status") == "valid" else None
+        rec_day = stt_parsed.get("day")
+        hist_cust_texts = [
+            (m.get("content") or "").strip()
+            for m in reversed(history or [])
+            if str(m.get("role", "")).lower() in {"user", "customer"} and (m.get("content") or "").strip()
+        ][:3]
+        if rec_time is None or rec_day is None:
+            for prev_txt in hist_cust_texts:
+                prev_parsed = extract_stt_day_time_plan(prev_txt, honorific=hon_an, language=effective_language)
+                if rec_time is None and prev_parsed.get("time") and prev_parsed["time"].get("status") == "valid":
+                    rec_time = prev_parsed["time"]
+                    b_an.update({
+                        "time_label": rec_time["time_label"],
+                        "time_24h": rec_time["time_24h"],
+                        "spoken_time_natural": rec_time["spoken_time_natural"],
+                    })
+                if rec_day is None and prev_parsed.get("day"):
+                    cand_d = prev_parsed["day"]
+                    if not (cand_d.get("is_tomorrow") and "tomorrow" in (stt_parsed.get("negated_days") or [])):
+                        rec_day = cand_d
+        if rec_time is None and b_an.get("spoken_time_natural"):
+            rec_time = {"spoken_time_natural": b_an["spoken_time_natural"]}
+        if rec_day is None and b_an.get("spoken_day_date"):
+            if not (b_an.get("is_tomorrow") and "tomorrow" in (stt_parsed.get("negated_days") or [])):
+                rec_day = {"spoken_day_date": b_an["spoken_day_date"]}
+
+        if rec_time and rec_time.get("spoken_time_natural"):
+            sp_t = _te_time_loc(rec_time["spoken_time_natural"])
+            if rec_day and rec_day.get("spoken_day_date"):
+                cached_faq_reply = f"Sorry {hon_an}, మీరు చెప్పింది miss అయ్యాను. {rec_day['spoken_day_date']} {sp_t}, correct ఆ {hon_an}?"
+            else:
+                cached_faq_reply = f"Sorry {hon_an}, మీరు చెప్పింది miss అయ్యాను. {sp_t}, correct ఆ {hon_an}? ఏ రోజు call చేయమంటారు?"
+        elif (profile_obj or {}).get("business_type"):
+            b_slot = _format_business_slot((profile_obj or {}).get("business_type"))
+            re_q2 = _rephrase_last_question(
+                call_state.get("last_question_asked"),
+                call_memory=call_memory,
+                profile=profile_obj or {},
+                hon=hon_an,
+                language=effective_language,
+            )
+            cached_faq_reply = f"Sorry {hon_an}, మీరు చెప్పింది miss అయ్యాను. మీ {b_slot} గురించి {re_q2}"
+        else:
+            re_q2 = _rephrase_last_question(
+                call_state.get("last_question_asked"),
+                call_memory=call_memory,
+                profile=profile_obj or {},
+                hon=hon_an,
+                language=effective_language,
+            )
+            cached_faq_reply = f"Sorry {hon_an}, మీరు చెప్పింది miss అయ్యాను. {re_q2}"
+        stage_label = "ANNOYED_RECOVERY"
+        response_mode = "short"
+        rag_used = False
+        general_used = False
 
     if (
-        channel in {"telephone", "web"}
+        not cached_faq_reply
+        and channel in {"telephone", "web"}
         and call_memory is not None
         and int(call_memory.get("stage", 6)) >= 2
         and (
@@ -5025,6 +6797,7 @@ async def _prepare_turn_context(
             profile=profile_obj,
             language=effective_language,
             honorific=discovery["honorific"],
+            call_memory=call_memory,
         )
         if sec4_hit:
             stage_label, cached_faq_reply = sec4_hit
@@ -5052,6 +6825,7 @@ async def _prepare_turn_context(
             honorific=discovery["honorific"],
             kb_ready=bool(doc_terms),
             profile=profile_obj,
+            call_memory=call_memory,
         )
         if price_faq:
             plan_hit = _extract_plan_interest(clean_query, call_state.get("plan_interest"))
@@ -5059,6 +6833,26 @@ async def _prepare_turn_context(
                 call_state["plan_interest"] = plan_hit
             if call_state.get("purchase_intent") == "none" and any(k in clean_query.lower() for k in ("price", "plan", "cost", "ఎంత", "ధర")):
                 call_state["purchase_intent"] = "interested"
+            hon_pf = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+            just_got_biz = bool((profile_obj or {}).get("business_type")) and not prev_profile_snap.get("business_type")
+            if just_got_biz and effective_language == "Telugu":
+                biz_slot_pf = _format_business_slot((profile_obj or {}).get("business_type"))
+                trimmed_pf = re.sub(r"^(?:sir|madam|అండి)\s*,?\s*", "", price_faq.strip(), flags=re.IGNORECASE)
+                price_faq = f"ఓ, {biz_slot_pf} ఆ {hon_pf}, {trimmed_pf}"
+            if (
+                call_state.get("demo_status") not in {"accepted", "booked"}
+                and str(call_memory.get("demo_state") or "idle") == "idle"
+                and (profile_obj or {}).get("business_type")
+                and str((profile_obj or {}).get("has_website") or "unknown").lower() not in {"yes", "no"}
+                and early_return_question is None
+            ):
+                if effective_language == "English":
+                    early_return_question = f"Do you already have a website{', ' + hon_pf if hon_pf in {'sir', 'madam'} else ''}?"
+                elif effective_language == "Hindi":
+                    early_return_question = f"क्या आपकी पहले से कोई website है {hon_pf}?"
+                else:
+                    early_return_question = f"మీకు ఇప్పటికే ఏమైనా website ఉందా {hon_pf}?"
+                call_memory["last_goal_label"] = "GOAL_DISCOVER_WEBSITE"
             cached_faq_reply = price_faq
             response_mode = "explain" if len(price_faq.split(".")) >= 2 else "short"
             rag_used = False
@@ -5072,7 +6866,15 @@ async def _prepare_turn_context(
             if discovery_done and not early_return_question:
                 call_stage = max(call_stage, 6)
                 call_memory["stage"] = call_stage
-            if not early_return_question:
+            elif (
+                call_state.get("demo_status") not in {"accepted", "booked"}
+                and str(call_memory.get("demo_state") or "idle") == "idle"
+                and (profile_obj or {}).get("business_type")
+                and str((profile_obj or {}).get("has_website") or "unknown").lower() not in {"yes", "no"}
+            ):
+                call_stage = 4
+                call_memory["stage"] = 4
+            if early_return_question is not None or not early_return_question:
                 stage_label = "STAGE_6_FEATURES_ANSWER" if "features" in clean_query.lower() or "ఫీచర్" in clean_query.lower() else "STAGE_6_PRICE_ANSWER"
 
     if (
@@ -5128,8 +6930,58 @@ async def _prepare_turn_context(
                     elif effective_language == "Hindi":
                         cached_faq_reply = "आप कौन सा business करते हैं?"
                     else:
-                        cached_faq_reply = f"ఏ business చేస్తున్నారు {hon_s3}?"
-                    response_mode = "micro"
+                        cached_faq_reply = f"మీరు ఏ business చేస్తున్నారు {hon_s3}?"
+                    response_mode = "short"
+                    rag_used = False
+                    general_used = False
+                elif (
+                    stage_label == "GOAL_DISCOVER_WEBSITE"
+                    and stream_gemini_chat is _ORIG_STREAM_GEMINI
+                    and "?" not in clean_query
+                    and not _KB_INQUIRY_CUE_RE.search(clean_query)
+                    and route not in {"company_specific", "unknown_company_info", "ai_identity", "human_transfer", "polite_decline", "polite_busy"}
+                ):
+                    hon_s4 = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+                    biz_lbl_s4 = str((profile_obj or {}).get("business_type") or "")
+                    biz_sp_s4 = _format_business_slot(biz_lbl_s4)
+                    if effective_language == "English":
+                        cached_faq_reply = f"Oh nice, {biz_sp_s4}! Do you already have a website{', ' + hon_s4 if hon_s4 in {'sir', 'madam'} else ''}?"
+                    elif effective_language == "Hindi":
+                        hi_s4 = hon_s4 if hon_s4 in {"sir", "madam"} else "जी"
+                        cached_faq_reply = f"अच्छा {hi_s4}, {biz_sp_s4}! क्या आपकी पहले से कोई website है {hi_s4}?"
+                    else:
+                        react_s4 = _pick_stage4_business_reaction(
+                            biz_lbl_s4 or biz_sp_s4,
+                            biz_sp_s4,
+                            hon=hon_s4,
+                            call_memory=call_memory,
+                        )
+                        cached_faq_reply = f"{react_s4} మీకు ఇప్పటికే ఏమైనా website ఉందా {hon_s4}?"
+                    response_mode = "short"
+                    rag_used = False
+                    general_used = False
+                elif (nw_pitch := _maybe_build_no_website_pitch(
+                    profile_obj=profile_obj,
+                    discovery=discovery,
+                    call_memory=call_memory,
+                    clean_query=clean_query,
+                    route=route,
+                )):
+                    cached_faq_reply = nw_pitch
+                    response_mode = "explain"
+                    rag_used = False
+                    general_used = False
+                elif (off_reply := _maybe_build_offline_shop_reply(
+                    profile_obj=profile_obj,
+                    discovery=discovery,
+                    call_memory=call_memory,
+                    clean_query=clean_query,
+                    language=effective_language,
+                    route=route,
+                )):
+                    cached_faq_reply = off_reply
+                    stage_label = "GOAL_OFFLINE_SHOP_EXPLAINED"
+                    response_mode = "explain"
                     rag_used = False
                     general_used = False
                 elif (
@@ -5140,16 +6992,16 @@ async def _prepare_turn_context(
                     and not _KB_INQUIRY_CUE_RE.search(clean_query)
                     and not call_memory.get("used_mid_story_prompt")
                 ):
-                    # Natural human rhythm: crisp single-clip follow-up (~1.5s) letting customer explain workflow
+                    # Move forward with solution or next question
                     call_memory["used_mid_story_prompt"] = True
                     hon_s5 = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
                     if effective_language == "English":
-                        cached_faq_reply = f"Got it, {hon_s5}. How many daily orders?"
+                        cached_faq_reply = f"Got it, {hon_s5}. How many daily orders do you usually get?"
                     elif effective_language == "Hindi":
-                        cached_faq_reply = "अच्छा, रोज़ कितने orders आते हैं?"
+                        cached_faq_reply = "अच्छा, रोज़ कितने orders आ जाते हैं?"
                     else:
-                        cached_faq_reply = "అలాగా, రోజుకి ఎన్ని orders?"
-                    response_mode = "micro"
+                        cached_faq_reply = f"అలాగా {hon_s5}, రోజుకి సుమారు ఎన్ని orders వస్తుంటాయి {hon_s5}?"
+                    response_mode = "short"
                     rag_used = False
                     general_used = False
                 elif (
@@ -5164,11 +7016,11 @@ async def _prepare_turn_context(
                     call_memory["used_empathy_micro"] = True
                     hon_s6 = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
                     if effective_language == "English":
-                        cached_faq_reply = f"I understand, {hon_s6}. With your own website, all orders come into one dashboard."
+                        cached_faq_reply = f"I understand, {hon_s6}. With your own website, you can view all orders and sales on one screen on your phone."
                     elif effective_language == "Hindi":
-                        cached_faq_reply = f"मैं समझता हूं {hon_s6}, website से सारे orders एक dashboard में आ जाते हैं।"
+                        cached_faq_reply = f"मैं समझता हूं {hon_s6}, website से phone की एक ही screen पर सारे orders और sales दिख जाते हैं।"
                     else:
-                        cached_faq_reply = f"అవును {hon_s6}, కష్టమే. Website ఉంటే customers direct గా order చేస్తారు, అన్నీ ఒకే dashboard లో వస్తాయి."
+                        cached_faq_reply = f"అవును {hon_s6}, కష్టమే. Website ఉంటే మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon_s6}."
                     call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
                     response_mode = "short"
                     rag_used = False
@@ -5241,29 +7093,158 @@ async def _prepare_turn_context(
                     response_mode = "short"
                 is_short_ack = False
                 allow_closing_question = False
+        elif (
+            (profile_obj or {}).get("business_type")
+            and str((profile_obj or {}).get("has_website") or "unknown").lower() not in {"yes", "no"}
+            and not is_short_ack
+            and "?" not in clean_query
+            and not _KB_INQUIRY_CUE_RE.search(clean_query)
+            and route in {"discovery_reply", "general_knowledge"}
+            and call_state.get("demo_status") == "not_offered"
+            and not _is_buying_signal(clean_query, call_state=call_state)
+        ):
+            call_stage, stage_label, goal_directive = _resolve_next_sales_goal(
+                profile_obj or {}, call_memory, clean_query, discovery["honorific"]
+            )
+            call_memory["stage"] = call_stage
+            call_memory["last_goal_label"] = stage_label
+            response_mode = "short"
+            is_short_ack = False
+        elif (off_reply_s6 := _maybe_build_offline_shop_reply(
+            profile_obj=profile_obj,
+            discovery=discovery,
+            call_memory=call_memory,
+            clean_query=clean_query,
+            language=effective_language,
+            route=route,
+        )) and not cached_faq_reply:
+            cached_faq_reply = off_reply_s6
+            stage_label = "GOAL_OFFLINE_SHOP_EXPLAINED"
+            response_mode = "explain"
+            rag_used = False
+            general_used = False
+        elif (
+            not cached_faq_reply
+            and (profile_obj or {}).get("orders_per_day")
+            and not prev_profile_snap.get("orders_per_day")
+            and len(clean_query.split()) <= 6
+            and "?" not in clean_query
+            and not _KB_INQUIRY_CUE_RE.search(clean_query)
+            and route in {"discovery_reply", "general_knowledge"}
+            and stream_gemini_chat is _ORIG_STREAM_GEMINI
+        ):
+            hon_o = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+            ord_v = str((profile_obj or {}).get("orders_per_day") or "")
+            biz_sp_o = _format_business_slot((profile_obj or {}).get("business_type"))
+            if effective_language == "English":
+                en_oh = f", {hon_o}" if hon_o in {"sir", "madam"} else ""
+                cached_faq_reply = (
+                    f"Got it{en_oh}, {ord_v} orders a day is a solid volume! "
+                    f"Seeing all orders on one screen will save you a lot of time. Should I show a quick free demo for your {biz_sp_o}?"
+                )
+            elif effective_language == "Hindi":
+                hi_oh = hon_o if hon_o in {"sir", "madam"} else "जी"
+                cached_faq_reply = (
+                    f"अच्छा {hi_oh}, रोज़ {ord_v} orders बहुत बढ़िया है! "
+                    f"एक ही screen पर सारे orders देखने से काफी time बचेगा। क्या आपकी {biz_sp_o} के लिए एक छोटा free demo दिखाऊं?"
+                )
+            else:
+                cached_faq_reply = (
+                    f"అవునా {hon_o}, రోజుకి {ord_v} orders అంటే బాగుంది! "
+                    f"మీ phone లోనే ఒకే screen లో orders అన్నీ చూస్తే చాలా time ఆదా అవుతుంది. మీ {biz_sp_o} కి ఎలా పనిచేస్తుందో ఒకసారి free demo చూపించమంటారా {hon_o}?"
+                )
+            if call_state.get("demo_status") == "not_offered":
+                call_memory["demo_offered"] = True
+                call_memory["demo_state"] = "offered"
+                call_state["demo_status"] = "offered"
+            stage_label = "GOAL_ORDERS_ACK_OFFER_DEMO"
+            response_mode = "short"
+            rag_used = False
+            general_used = False
         elif not is_short_ack and route in {"company_specific", "follow_up_company", "mixed", "discovery_reply"}:
-            call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
-            if route == "discovery_reply" and response_mode == "short" and not _KB_INQUIRY_CUE_RE.search(clean_query):
-                response_mode = "micro"
-            if (
-                not cached_faq_reply
-                and response_mode == "micro"
-                and "?" not in clean_query
-                and not _KB_INQUIRY_CUE_RE.search(clean_query)
-                and bool((profile_obj or {}).get("main_problem"))
-                and not call_memory.get("used_empathy_micro")
-            ):
-                call_memory["used_empathy_micro"] = True
-                hon_s6 = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
-                if effective_language == "English":
-                    cached_faq_reply = f"I understand, {hon_s6}. With your own website, all orders come into one dashboard."
-                elif effective_language == "Hindi":
-                    cached_faq_reply = f"मैं समझता हूं {hon_s6}, website से सारे orders एक dashboard में आ जाते हैं।"
-                else:
-                    cached_faq_reply = f"అవును {hon_s6}, కష్టమే. Website ఉంటే customers direct గా order చేస్తారు, అన్నీ ఒకే dashboard లో వస్తాయి."
-                call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+            nw_pitch_s6 = _maybe_build_no_website_pitch(
+                profile_obj=profile_obj,
+                discovery=discovery,
+                call_memory=call_memory,
+                clean_query=clean_query,
+                route=route,
+            )
+            if nw_pitch_s6 and not cached_faq_reply:
+                cached_faq_reply = nw_pitch_s6
+                response_mode = "explain"
                 rag_used = False
                 general_used = False
+            else:
+                call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+                if route == "discovery_reply" and response_mode == "short" and not _KB_INQUIRY_CUE_RE.search(clean_query):
+                    response_mode = "micro"
+                if (
+                    not cached_faq_reply
+                    and response_mode == "micro"
+                    and "?" not in clean_query
+                    and not _KB_INQUIRY_CUE_RE.search(clean_query)
+                    and bool((profile_obj or {}).get("main_problem"))
+                    and not call_memory.get("used_empathy_micro")
+                ):
+                    call_memory["used_empathy_micro"] = True
+                    hon_s6 = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+                    if effective_language == "English":
+                        cached_faq_reply = f"I understand, {hon_s6}. With your own website, you can view all orders and sales on one screen on your phone."
+                    elif effective_language == "Hindi":
+                        cached_faq_reply = f"मैं समझता हूं {hon_s6}, website से phone की एक ही screen पर सारे orders और sales दिख जाते हैं।"
+                    else:
+                        cached_faq_reply = f"అవును {hon_s6}, కష్టమే. Website ఉంటే మీ phone లోనే ఒక screen లో orders, sales అన్నీ చూడొచ్చు {hon_s6}."
+                    call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+                    rag_used = False
+                    general_used = False
+
+    # Guard 4: Answer must fit the question — if caller gave an unrelated non-question without filling asked slot, re-ask in different words
+    if (
+        channel in {"telephone", "web"}
+        and call_memory is not None
+        and (stream_gemini_chat is _ORIG_STREAM_GEMINI or call_memory.get("force_stage_machine"))
+        and early_return_question is None
+        and not stage_call_ended
+        and not is_halluc_turn
+        and not is_short_ack
+        and "?" not in clean_query
+        and not _KB_INQUIRY_CUE_RE.search(clean_query)
+        and not _is_buying_signal(clean_query, call_state=call_state)
+        and route not in {"polite_decline", "polite_busy", "ai_identity", "human_transfer", "greeting", "company_specific", "follow_up_company", "mixed", "unknown_company_info"}
+        and (not cached_faq_reply or (prev_last_q and cached_faq_reply.strip().lower() == prev_last_q.strip().lower()))
+    ):
+        prev_q_low = prev_last_q.lower()
+        q_low_in = clean_query.lower()
+        unanswered_slot = None
+        if (prev_goal_lbl in {"STAGE_3_BUSINESS", "GOAL_DISCOVER_BUSINESS"} or "business" in prev_q_low or "అమ్ముతారు" in prev_q_low) and not (profile_obj or {}).get("business_type"):
+            unanswered_slot = "business"
+        elif (prev_goal_lbl == "GOAL_DISCOVER_WEBSITE" or "website" in prev_q_low) and str((profile_obj or {}).get("has_website") or "unknown").lower() not in {"yes", "no"} and "website" not in q_low_in and "వెబ్" not in q_low_in:
+            unanswered_slot = "website"
+        elif (prev_goal_lbl in {"GOAL_DISCOVER_CHANNELS", "GOAL_DISCOVER_PROBLEM"} or "orders" in prev_q_low) and not (
+            (profile_obj or {}).get("orders_per_day")
+            or ((profile_obj or {}).get("sales_channels") != prev_profile_snap.get("sales_channels"))
+            or ((profile_obj or {}).get("main_problem") != prev_profile_snap.get("main_problem"))
+            or any(k in q_low_in for k in ("order", "whatsapp", "instagram", "shop", "offline", "delivery", "customer", "stock", "time", "ఆర్డర్", "షాప్"))
+        ):
+            unanswered_slot = "orders"
+        elif prev_demo_st in {"step_day", "step_time", "step_exact_time"} and not stt_parsed.get("day") and not stt_parsed.get("time") and not _BOOKING_YES_RE.search(clean_query):
+            unanswered_slot = "time"
+        elif prev_demo_st == "step_ask_name" and ((profile_obj or {}).get("name") == prev_profile_snap.get("name")) and not _BOOKING_YES_RE.search(clean_query):
+            unanswered_slot = "name"
+
+        if unanswered_slot is not None:
+            hon_fit = discovery["honorific"] if discovery["honorific"] in {"sir", "madam", "అండి"} else "sir"
+            cached_faq_reply = _rephrase_last_question(
+                prev_last_q,
+                call_memory=call_memory,
+                profile=profile_obj or {},
+                hon=hon_fit,
+                language=effective_language,
+            )
+            stage_label = f"REASK_{unanswered_slot.upper()}"
+            response_mode = "short"
+            rag_used = False
+            general_used = False
 
     if (
         not cached_faq_reply
@@ -5439,7 +7420,10 @@ async def _prepare_turn_context(
     # discovery & cached_faq_reply already resolved above before optional RAG lookup
     discovery_guidance = ""
     if profile_obj is not None and (goal_directive or call_stage >= 3):
-        profile_json = json.dumps(profile_obj, ensure_ascii=False)
+        profile_for_prompt = dict(profile_obj)
+        if profile_for_prompt.get("business_type"):
+            profile_for_prompt["business_type"] = _format_business_slot(profile_for_prompt.get("business_type"))
+        profile_json = json.dumps(profile_for_prompt, ensure_ascii=False)
         goal_part = f"\nNEXT GOAL: {goal_directive}" if goal_directive else ""
         discovery_guidance = (
             f"Here is the customer profile and the last 6 turns. "
@@ -5573,6 +7557,8 @@ def _build_grounded_fallback(
     if matches:
         top = matches[0]
         content = str(top.get("content") or "")
+        if active_lang == "Telugu":
+            return _sanitize_voice_text_rules(f"మా వివరాల ప్రకారం, {content}", honorific=honorific, language="Telugu")
         return _sanitize_voice_text_rules(f"Based on {top['document_name']}: {content}", honorific=honorific, language=active_lang)
     if active_lang == "Telugu":
         if demo_status in {"accepted", "booked"}:
@@ -5807,8 +7793,8 @@ async def stream_assistant_response(
                 cached_faq,
                 language=ctx["language"],
                 honorific=ctx.get("honorific", "sir"),
-                max_sentences=2 if has_ret_q else 4,
-                word_cap=45 if has_ret_q else 65,
+                max_sentences=3 if (has_ret_q and ctx.get("stage_label") == "STAGE_6_PRICE_ANSWER") else (2 if has_ret_q else 4),
+                word_cap=62 if (has_ret_q and ctx.get("stage_label") == "STAGE_6_PRICE_ANSWER") else (45 if has_ret_q else 65),
                 allow_closing=bool(ctx.get("allow_closing_question")),
                 max_audio_seconds=None,
             )
@@ -5823,6 +7809,12 @@ async def stream_assistant_response(
                     sents_cf = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", cached_faq) if s.strip()]
                     if len(sents_cf) > 4:
                         cached_faq = f"{' '.join(sents_cf[:3])} {sents_cf[-1]}".strip()
+            cached_faq = enforce_human_honorific_pacing(
+                cached_faq,
+                call_memory=call_memory,
+                allow_frequency_trim=False,
+                stage_label=ctx.get("stage_label"),
+            )
             yield {"event": "delta", "text": cached_faq, "cached_faq": True}
             reply_words = len(cached_faq.split())
             record_call_phrases(cached_faq, call_memory, used_part=ctx.get("explain_part_key"))
@@ -5869,7 +7861,7 @@ async def stream_assistant_response(
             mode_token_cap = (
                 130
                 if response_mode == "explain"
-                else (32 if (response_mode == "micro" or is_short_ack) else 72)
+                else (52 if (response_mode == "micro" or is_short_ack) else 84)
             )
             token_cap = min(max_tokens_override, mode_token_cap) if max_tokens_override else mode_token_cap
         else:
@@ -5889,13 +7881,76 @@ async def stream_assistant_response(
         active_cap = (
             28
             if ctx.get("early_return_question")
-            else (10 if is_micro else (50 if response_mode == "explain" else 28))
+            else (14 if is_micro else (52 if response_mode == "explain" else 28))
         )
-        max_audio_s = 4.0 if is_micro else (12.5 if response_mode == "short" else 16.0)
+        max_audio_s = 5.5 if is_micro else (12.5 if response_mode == "short" else 16.0)
         voice_timeout = min(float(settings.GEMINI_TIMEOUT_SECONDS), 14.0) if channel in {"telephone", "web"} else None
         emitted_len = 0
         next_sent_to_emit = 0
         raw_so_far = ""
+        non_myshopzzy_doc = bool(ctx.get("matches")) and not any(
+            "myshopzzy" in str(m.get("document_name") or "").lower()
+            for m in ctx["matches"]
+        )
+        conv_digits = (
+            ctx.get("intent_route") not in {"general_knowledge", "follow_up_general"}
+            and not non_myshopzzy_doc
+        )
+
+        def _clean_sentence_piece(raw_piece: str) -> str:
+            c_txt = _strip_generic_followups(
+                raw_piece,
+                allow_closing=bool(ctx.get("allow_closing_question")),
+            )
+            c_txt = _sanitize_voice_text_rules(
+                c_txt,
+                honorific=ctx.get("honorific", "sir"),
+                language=ctx["language"],
+                convert_all_digits=conv_digits,
+            )
+            return _repair_broken_telugu(c_txt)
+
+        def _append_sanitized_segment(seg_text: str) -> Optional[str]:
+            if not seg_text:
+                return None
+            if ctx.get("stage_label") == "GOAL_DISCOVER_WEBSITE":
+                p_obj_guard = (call_memory or {}).get("customer_profile") or ctx.get("customer_profile") or {}
+                cust_chs_low = [str(c).lower() for c in (p_obj_guard.get("sales_channels") or [])]
+                if "instagram" not in cust_chs_low and "whatsapp" not in cust_chs_low and "instagram" not in ctx["clean_query"].lower() and "whatsapp" not in ctx["clean_query"].lower():
+                    seg_text = re.sub(
+                        r"[^.!?।]*(?:instagram|whatsapp|ఇన్‌స్టా|వాట్సాప్|demo\s*చూపి|arrange\s*చేయమంటారా)[^.!?।]*[.!?।]?\s*",
+                        " ",
+                        seg_text,
+                        flags=re.IGNORECASE,
+                    ).strip()
+                if not seg_text:
+                    return None
+            seg_text = remove_repeated_turn_phrases(
+                seg_text,
+                call_memory,
+                filler_played=False,
+                allow_closing=bool(ctx.get("allow_closing_question")),
+                preserve_suffix=ctx.get("early_return_question"),
+            )
+            if not seg_text:
+                return None
+            seg_text = enforce_human_honorific_pacing(
+                seg_text,
+                call_memory=call_memory,
+                allow_frequency_trim=True,
+                stage_label=ctx.get("stage_label"),
+            )
+            if chunks and re.search(r"\b(?:sir|madam)\b|(?<![\u0C00-\u0C7F])అండి(?![\u0C00-\u0C7F])", "".join(chunks), re.IGNORECASE):
+                seg_text = _strip_extra_honorifics_in_text(seg_text, max_keep=0)
+            if not seg_text:
+                return None
+            if chunks:
+                seg_words = len((" ".join(chunks) + " " + seg_text).split())
+                if seg_words > active_cap + 2 or _estimate_speech_seconds(" ".join(chunks) + " " + seg_text) > max_audio_s:
+                    return None
+                return " " + seg_text.lstrip()
+            return seg_text
+
         try:
             async for delta in stream_gemini_chat(
                 system_prompt=ctx["system_prompt"],
@@ -5917,46 +7972,23 @@ async def stream_assistant_response(
 
                 complete_sents = list(re.finditer(r"(?<!\d)[.!?।]+(?=\s|$)", raw_so_far))
                 stop_streaming_llm = False
-                while next_sent_to_emit < len(complete_sents) and next_sent_to_emit < llm_sent_budget:
+                while next_sent_to_emit < len(complete_sents) and len(chunks) < llm_sent_budget:
                     s_end = complete_sents[next_sent_to_emit].end()
-                    cand_prefix = raw_so_far[:s_end]
-                    s_words = len(cand_prefix.split())
-                    if next_sent_to_emit > 0 and (
-                        s_words > active_cap + 2
-                        or _estimate_speech_seconds(cand_prefix) > max_audio_s
-                    ):
-                        stop_streaming_llm = True
-                        break
                     part = raw_so_far[emitted_len:s_end]
-                    if part:
-                        if is_micro and emitted_len > 0:
-                            already_w = len("".join(chunks).split())
-                            rem_w = max(0, (active_cap + 1) - already_w)
-                            if rem_w == 0:
-                                stop_streaming_llm = True
-                                break
-                        part_clean = _strip_generic_followups(
-                            part,
-                            allow_closing=bool(ctx.get("allow_closing_question")),
-                        )
-                        if part_clean:
-                            if part[:1].isspace() and emitted_len > 0 and not part_clean[0].isspace():
-                                part_clean = " " + part_clean
-                            chunks.append(part_clean)
-                            yield {"event": "delta", "text": part_clean}
-                        emitted_len = s_end
+                    emitted_len = s_end
                     next_sent_to_emit += 1
-                if next_sent_to_emit >= llm_sent_budget or stop_streaming_llm:
+                    cleaned_part = _clean_sentence_piece(part)
+                    accepted = _append_sanitized_segment(cleaned_part)
+                    if accepted is None:
+                        if chunks:
+                            stop_streaming_llm = True
+                            break
+                        continue
+                    chunks.append(accepted)
+                    yield {"event": "delta", "text": accepted}
+                if len(chunks) >= llm_sent_budget or stop_streaming_llm:
                     break
-                if next_sent_to_emit == 0:
-                    cur_words = len(raw_so_far.split())
-                    if cur_words <= active_cap + 2 and _estimate_speech_seconds(raw_so_far) <= max_audio_s:
-                        new_part = raw_so_far[emitted_len:]
-                        if new_part:
-                            chunks.append(new_part)
-                            emitted_len = len(raw_so_far)
-                            yield {"event": "delta", "text": new_part}
-                elif len(raw_so_far.split()) > active_cap + 6 or _estimate_speech_seconds(raw_so_far) > max_audio_s + 2.5:
+                if len(chunks) == 0 and (len(raw_so_far.split()) > active_cap + 6 or _estimate_speech_seconds(raw_so_far) > max_audio_s + 2.5):
                     break
         except GeminiServiceError as exc:
             raise VoiceOrchestratorError(
@@ -5976,42 +8008,103 @@ async def stream_assistant_response(
                 language=ctx["language"],
             ) from exc
 
-        full_text = "".join(chunks).strip()
         if channel in {"telephone", "web"}:
-            full_text = _enforce_voice_turn_length(
-                full_text,
-                language=ctx["language"],
-                honorific=ctx.get("honorific", "sir"),
-                max_sentences=llm_sent_budget,
-                word_cap=active_cap,
-                allow_closing=bool(ctx.get("allow_closing_question")),
-                max_audio_seconds=max_audio_s,
-            )
-            full_text = remove_repeated_turn_phrases(
-                full_text,
-                call_memory,
-                filler_played=False,
-                allow_closing=bool(ctx.get("allow_closing_question")),
-                preserve_suffix=ctx.get("early_return_question"),
-            )
+            if emitted_len < len(raw_so_far) and len(chunks) < llm_sent_budget:
+                raw_tail = raw_so_far[emitted_len:].strip()
+                if raw_tail:
+                    if not raw_tail.endswith((".", "!", "?", "।")):
+                        last_p = max(raw_tail.rfind("."), raw_tail.rfind("?"), raw_tail.rfind("!"), raw_tail.rfind("।"))
+                        if last_p >= max(8, len(raw_tail) // 3):
+                            raw_tail = raw_tail[: last_p + 1].strip()
+                    cleaned_tail = _clean_sentence_piece(raw_tail)
+                    accepted_tail = _append_sanitized_segment(cleaned_tail)
+                    if accepted_tail:
+                        chunks.append(accepted_tail)
+                        yield {"event": "delta", "text": accepted_tail}
+
+            if (not chunks) and raw_so_far.strip():
+                fallback_body = _enforce_voice_turn_length(
+                    raw_so_far.strip(),
+                    language=ctx["language"],
+                    honorific=ctx.get("honorific", "sir"),
+                    max_sentences=llm_sent_budget,
+                    word_cap=active_cap,
+                    allow_closing=bool(ctx.get("allow_closing_question")),
+                    max_audio_seconds=max_audio_s,
+                    convert_all_digits=conv_digits,
+                )
+                fallback_body = _repair_broken_telugu(fallback_body)
+                if fallback_body:
+                    chunks.append(fallback_body)
+                    yield {"event": "delta", "text": fallback_body}
+
+            full_text = "".join(chunks).strip()
             if ctx.get("early_return_question"):
                 ret_q = _sanitize_voice_text_rules(
                     str(ctx["early_return_question"]).strip(),
                     honorific=ctx.get("honorific", "sir"),
                     language=ctx["language"],
+                    convert_all_digits=conv_digits,
                 )
                 if ret_q and ret_q not in full_text:
-                    yield {"event": "delta", "text": f" {ret_q}"}
-                    full_text = f"{full_text} {ret_q}".strip() if full_text else ret_q
-            full_text = _enforce_voice_turn_length(
-                full_text,
-                language=ctx["language"],
-                honorific=ctx.get("honorific", "sir"),
-                max_sentences=4,
-                word_cap=80 if ctx.get("early_return_question") else 65,
-                allow_closing=bool(ctx.get("allow_closing_question")),
-                max_audio_seconds=None if ctx.get("early_return_question") else 18.0,
-            )
+                    ret_delta = f" {ret_q}" if full_text else ret_q
+                    chunks.append(ret_delta)
+                    yield {"event": "delta", "text": ret_delta}
+                    full_text = "".join(chunks).strip()
+
+            if ctx.get("stage_label") == "GOAL_DISCOVER_WEBSITE":
+                p_obj_guard = (call_memory or {}).get("customer_profile") or ctx.get("customer_profile") or {}
+                if not full_text or "website" not in full_text.lower() or "?" not in full_text:
+                    hon_w = ctx.get("honorific", "sir") if ctx.get("honorific", "sir") in {"sir", "madam", "అండి"} else "sir"
+                    biz_w = _format_business_slot(p_obj_guard.get("business_type"))
+                    if ctx["language"] == "English":
+                        missing_w_q = f"Do you already have a website{', ' + hon_w if hon_w in {'sir', 'madam'} else ''}?"
+                        w_q = f"Oh nice, {biz_w}! {missing_w_q}"
+                    elif ctx["language"] == "Hindi":
+                        missing_w_q = f"क्या आपकी पहले से कोई website है {hon_w}?"
+                        w_q = f"अच्छा, {biz_w}! {missing_w_q}"
+                    else:
+                        missing_w_q = f"మీకు ఇప్పటికే ఏమైనా website ఉందా {hon_w}?"
+                        w_q = f"ఓ, {biz_w} ఆ {hon_w}! {missing_w_q}"
+                    if not full_text:
+                        chunks.append(w_q)
+                        yield {"event": "delta", "text": w_q}
+                    else:
+                        if not full_text.endswith((".", "!", "?", "।")):
+                            chunks.append(".")
+                            yield {"event": "delta", "text": "."}
+                        chunks.append(f" {missing_w_q}")
+                        yield {"event": "delta", "text": f" {missing_w_q}"}
+                    full_text = "".join(chunks).strip()
+
+            if _has_broken_telugu(full_text) and not chunks and (time.perf_counter() - t_llm) < 1.8:
+                if stream_gemini_chat is _ORIG_STREAM_GEMINI and bool((settings.GEMINI_API_KEY or "").strip()):
+                    try:
+                        regen_txt = await generate_gemini_chat(
+                            system_prompt=ctx["system_prompt"] + " Write crystal-clear natural spoken Telugu with zero broken particles or missing words.",
+                            context_text=ctx["context_text"],
+                            history=ctx["compact_history"],
+                            query=ctx["clean_query"],
+                            temperature=0.35,
+                            max_tokens=token_cap,
+                            model_override=model_name,
+                            timeout_seconds=voice_timeout,
+                        )
+                        if regen_txt and not _has_broken_telugu(regen_txt):
+                            full_text = _enforce_voice_turn_length(
+                                regen_txt,
+                                language=ctx["language"],
+                                honorific=ctx.get("honorific", "sir"),
+                                max_sentences=max_sents,
+                                word_cap=active_cap,
+                                allow_closing=bool(ctx.get("allow_closing_question")),
+                                max_audio_seconds=max_audio_s,
+                                convert_all_digits=conv_digits,
+                            )
+                            chunks = [full_text]
+                            yield {"event": "delta", "text": full_text}
+                    except Exception:
+                        pass
             record_call_phrases(
                 full_text,
                 call_memory,
@@ -6025,6 +8118,8 @@ async def stream_assistant_response(
                 and ctx.get("intent_route") in {"company_specific", "follow_up_company", "mixed", "discovery_reply"}
             ):
                 call_memory["features_explained_count"] = int(call_memory.get("features_explained_count", 0)) + 1
+        else:
+            full_text = "".join(chunks).strip()
         reply_words = len(full_text.split())
         llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 1)
         logger.info(

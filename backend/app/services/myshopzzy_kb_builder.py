@@ -218,88 +218,66 @@ def _topic_catalog() -> Sequence[KnowledgeTopic]:
         KnowledgeTopic(
             topic_id="pricing_all_plans",
             category="Pricing & Plans",
-            title="MyShopzzy Annual Subscription Plans Overview (Pro, Advance, International)",
+            title="MyShopzzy Annual Subscription Plans Overview (Pro & Advance)",
             common_questions=(
                 "What are your plans and pricing? How much does MyShopzzy cost? "
-                "Compare Pro Plan, Advance Plan, and International Plan prices. "
+                "Compare Pro Plan and Advance Plan prices and differences. "
                 "Do you have monthly plans or add-ons or hidden fees?"
             ),
             spoken_summary=(
-                "MyShopzzy offers three annual subscription plans: the Pro plan at 1,999 rupees per year, "
-                "the Advance plan at 2,999 rupees per year, and the International plan at 9,599 rupees per year. "
-                "Monthly plans aren't listed in our current tariff, and add-ons or third-party fees are confirmed by our team."
+                "MyShopzzy offers two main annual plans with zero commission: Pro at 1,999 rupees per year "
+                "(unlimited products, POS billing for shop sales, delivery charge management, barcode scanner, "
+                "Shiprocket, coupon codes, inventory tracking, own payment gateway, hot sales, and product sections) "
+                "and Advance at 2,999 rupees per year (everything in Pro plus international orders and web push notifications)."
             ),
-            source_section_keys=("SUB_3.10", "4.GUIDELINES", "Q52", "Q53", "Q54"),
+            source_section_keys=("SUB_3.10", "4.GUIDELINES", "Q52", "Q53"),
         ),
         KnowledgeTopic(
             topic_id="pricing_pro_plan",
             category="Pricing & Plans",
-            title="Pro Plan Pricing & Suitability (₹1,999/year)",
+            title="Pro Plan Pricing & Features (₹1,999/year)",
             common_questions=(
-                "What is the Pro plan price? Who is the Pro plan for? How much is Pro plan per month? "
+                "What is the Pro plan price? Who is the Pro plan for? What is included in Pro plan? "
                 "Cheapest plan for beginners or new online store."
             ),
             spoken_summary=(
-                "The Pro plan is 1,999 rupees per year, which works out to roughly 167 rupees a month, "
-                "and it's ideal for beginners or new businesses launching an affordable online store with product and order management."
+                "The Pro plan is 1,999 rupees per year (roughly 167 rupees a month) with no commission on sales, "
+                "and includes unlimited products, POS billing for shop sales, delivery charge management, barcode scanner, "
+                "Shiprocket, coupon codes, inventory tracking, own payment gateway, hot sales, and most viewed, most bought, and recently viewed sections."
             ),
             source_section_keys=("4.PRO", "Q52"),
             extra_notes=(
-                "Plan Recommendation Criterion (Section 9): Pro – ₹1,999/year is suitable for customers who "
-                "are starting a new online business, want an affordable online store, need product and order management, "
-                "and want to manage basic e-commerce operations. If the customer is a beginner, explain Pro first. "
-                "Do not guarantee specific features are exclusive or included without plan comparison confirmation."
+                "Plan Recommendation Criterion: Pro – ₹1,999/year is sufficient for businesses selling within India."
             ),
         ),
         KnowledgeTopic(
             topic_id="pricing_advance_plan",
             category="Pricing & Plans",
-            title="Advance Plan Pricing & Suitability (₹2,999/year)",
+            title="Advance Plan Pricing & Difference from Pro (₹2,999/year)",
             common_questions=(
                 "What is the Advance plan price? Who should choose the Advance plan? "
                 "Difference between Pro and Advance plan features."
             ),
             spoken_summary=(
-                "The Advance plan is 2,999 rupees per year and suits growing businesses looking for additional "
-                "capabilities. For an exact feature-by-feature comparison against Pro, our sales team can confirm the full breakdown."
+                "The Advance plan is 2,999 rupees per year with no commission and includes everything in Pro plus "
+                "only two extra features: international orders from other countries and web push notifications for customer offers."
             ),
             source_section_keys=("4.ADVANCE", "Q53"),
             extra_notes=(
-                "Plan Recommendation Criterion (Section 9): Advance – ₹2,999/year is suitable for customers who "
-                "want to grow their online business and need additional advanced functionality. The agent must verify "
-                "exact feature differences via the team before promising a specific feature on Advance."
-            ),
-        ),
-        KnowledgeTopic(
-            topic_id="pricing_international_plan",
-            category="Pricing & Plans",
-            title="International Plan Pricing & Multi-Currency (₹9,599/year)",
-            common_questions=(
-                "What is the International plan price? Does MyShopzzy support multiple currencies, USD, INR, "
-                "export, or international selling?"
-            ),
-            spoken_summary=(
-                "The International plan is 9,599 rupees per year and supports both Indian Rupees and US Dollars "
-                "for businesses wanting international selling capabilities. Our team can confirm exact international setup details."
-            ),
-            source_section_keys=("4.INTERNATIONAL", "Q54", "Q57"),
-            extra_notes=(
-                "Plan Recommendation Criterion (Section 9): International – ₹9,599/year is suitable for customers who "
-                "need multiple currency support (INR and USD shown in dashboard) and international selling capabilities."
+                "Plan Comparison Rule: Never claim any feature other than international orders and web push notifications is Advance-only."
             ),
         ),
         KnowledgeTopic(
             topic_id="pricing_trial_gst_domain_charges",
             category="Pricing & Plans",
-            title="15-Day Free Trial, Commission, Plan Upgrades, GST, Domain & Extra Charges",
+            title="15-Day Free Trial (5% Commission), Paid Plans Zero Commission & Gateway Charges",
             common_questions=(
                 "Is there a free trial? What is the commission or 5% commission? Can I upgrade later? "
-                "Is GST included in subscription price? Is custom domain included? Are there payment gateway or extra charges?"
+                "Are there payment gateway or extra charges?"
             ),
             spoken_summary=(
-                "Our public website lists a 15-day free trial with up to 25 product listings and a 5 percent sales commission, "
-                "and you can upgrade plans or apply coupon codes from the dashboard. Exact GST, custom domain, payment gateway, "
-                "and post-trial charges are best confirmed directly by our sales team."
+                "MyShopzzy offers a 15-day free trial with no card needed, up to 25 product listings, and a 5 percent commission on sales. "
+                "Pro and Advance paid annual plans have zero commission, while standard payment gateway charges apply depending on the gateway."
             ),
             source_section_keys=("4.TRIAL", "4.GUIDELINES", "Q55", "Q56", "Q58", "Q59", "Q60"),
         ),

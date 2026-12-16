@@ -166,7 +166,7 @@ def test_outbound_greeting_sales_rag_crm_persistence_and_analytics(myshopzzy_cli
             ev = ws.receive_json()
             if ev.get("type") == "ai_response":
                 assert "MyShopzzy" in ev["text"]
-                assert "tarun" in ev["text"].lower()
+                assert "pooja" in ev["text"].lower()
                 assert "heits" not in ev["text"].lower()
             if ev.get("type") == "tts_stream_end":
                 break

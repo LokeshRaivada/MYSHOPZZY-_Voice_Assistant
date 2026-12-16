@@ -1,13 +1,16 @@
-"""Sarvam AI Saaras v4 Speech-to-Text service with keyterm prompting and realtime WebSocket streaming."""
+"""Sarvam AI Saaras v4 Speech-to-Text service (plain audio/language/model only, realtime WebSocket streaming)."""
 
 import asyncio
 import base64
 import difflib
 import io
 import json
+import logging
+import os
 import re
 import time
 import wave
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from sarvamai import AsyncSarvamAI
@@ -78,74 +81,177 @@ SARVAM_CODE_TO_LANGUAGE: Dict[str, str] = {
     "hi-in": "Hindi",
 }
 
-DEFAULT_DOMAIN_KEYTERMS: List[str] = [
-    "MyShopzzy",
-    "Tarun",
-    "Pro Plan",
-    "Advance Plan",
-    "International Plan",
-    "POS",
-    "GST",
-    "UPI",
-    "COD",
-    "Shiprocket",
-    "Shipmozo",
-    "Instagram",
-    "WhatsApp",
-    "Kukatpally",
-    "Madhapur",
-    "Gachibowli",
-    "Ameerpet",
-    "Miyapur",
-    "Secunderabad",
-    "Kondapur",
-    "Banjara Hills",
-    "Jubilee Hills",
-    "Dilsukhnagar",
-    "LB Nagar",
-    "Uppal",
-    "Begumpet",
-    "Hyderabad",
-    "Vijayawada",
-    "Visakhapatnam",
-    "Guntur",
-    "Tirupati",
-    "Warangal",
-    "Rajahmundry",
-    "Kakinada",
-    "Nellore",
-    "demo",
-    "business",
-]
+# Intentionally empty: passing product/plan/place hints to Saaras v4 causes STT hallucinations.
+DEFAULT_DOMAIN_KEYTERMS: List[str] = []
+
+_STT_LOGGER = logging.getLogger("heits.sarvam_stt")
+_DEBUG_AUDIO_DIR = Path(__file__).resolve().parents[3] / "debug_audio"
+_HALLUCINATED_PLAN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("myshopzzy", re.compile(r"\bmyshopz+y\b|మై\s*షాప్", re.IGNORECASE)),
+    ("pro_plan", re.compile(r"\bpro\s+plan\b", re.IGNORECASE)),
+    ("advance_plan", re.compile(r"\badvance\s+plan\b", re.IGNORECASE)),
+    ("international_plan", re.compile(r"\binternational\s+plan\b", re.IGNORECASE)),
+    ("cod", re.compile(r"\bcod\b|cash\s+on\s+delivery", re.IGNORECASE)),
+    ("shipmozo", re.compile(r"\bshipmozo\b", re.IGNORECASE)),
+    ("shiprocket", re.compile(r"\bshiprocket\b", re.IGNORECASE)),
+    ("gst", re.compile(r"\bgst\b", re.IGNORECASE)),
+    ("visitor", re.compile(r"\b(?:web\s+voice\s+)?visitor\b", re.IGNORECASE)),
+    ("structured", re.compile(r"\bstructured\b", re.IGNORECASE)),
+)
+
+
+def detect_stt_hallucination(
+    transcript: str,
+    *,
+    last_question_asked: Optional[str] = None,
+    duration_seconds: Optional[float] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Flag any transcript containing >=2 hallucination/KB terms as low-confidence and unusable."""
+    clean = " ".join((transcript or "").strip().split())
+    if not clean:
+        return False, None
+    matched = [name for name, pat in _HALLUCINATED_PLAN_PATTERNS if pat.search(clean)]
+    if len(matched) < 2:
+        return False, None
+
+    word_cnt = len(re.sub(r"[.,!?।]+", " ", clean).split())
+    has_poison_token = any(t in matched for t in ("visitor", "structured", "shipmozo"))
+    has_real_compare_question = (
+        not has_poison_token
+        and "?" in clean
+        and len(matched) == 2
+        and set(matched) <= {"pro_plan", "advance_plan", "cod", "shiprocket", "gst"}
+        and any(k in clean.lower() for k in ("difference", "compare", "తేడా", "which", "ఏది", "price", "ఎంత", "ఉందా", "available"))
+        and word_cnt >= 4
+    )
+    if not has_real_compare_question:
+        reason = f"kb_hallucination(hits={','.join(matched)},words={word_cnt})"
+        _STT_LOGGER.warning(
+            "STT_LOW_CONFIDENCE reason=%s last_q=%r dur_s=%s transcript=%r",
+            reason,
+            last_question_asked,
+            duration_seconds,
+            clean,
+        )
+        return True, reason
+    return False, None
+
+
+def save_debug_stt_turn(
+    conversation_id: Any,
+    turn_seq: int,
+    audio_bytes: Optional[bytes],
+    *,
+    audio_mime: str = "audio/wav",
+    sample_rate: int = 16000,
+    transcript: str = "",
+    stt_config: Optional[Dict[str, Any]] = None,
+    low_confidence: bool = False,
+    low_confidence_reason: Optional[str] = None,
+    force: bool = False,
+) -> Optional[str]:
+    """Persist raw customer turn audio and metadata to debug_audio/<call_id>_<turn>.wav for replay auditing."""
+    if not audio_bytes:
+        return None
+    if not force and os.getenv("PYTEST_CURRENT_TEST") is not None:
+        return None
+    try:
+        dbg_dir = Path(os.getenv("STT_DEBUG_AUDIO_DIR") or _DEBUG_AUDIO_DIR)
+        dbg_dir.mkdir(parents=True, exist_ok=True)
+        safe_call = re.sub(r"[^A-Za-z0-9_\-]", "_", str(conversation_id or "call"))[:48]
+        stem = f"{safe_call}_{int(turn_seq)}"
+        mime_low = (audio_mime or "audio/wav").lower()
+        if mime_low.startswith("audio/pcm") or (not audio_bytes[:4] == b"RIFF" and "wav" in mime_low):
+            ext = "wav"
+            buf = io.BytesIO()
+            usable = len(audio_bytes) - (len(audio_bytes) % 2)
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(int(sample_rate or 16000))
+                wf.writeframes(audio_bytes[:usable])
+            out_bytes = buf.getvalue()
+        elif audio_bytes[:4] == b"RIFF" or "wav" in mime_low:
+            ext = "wav"
+            out_bytes = audio_bytes
+        elif "webm" in mime_low:
+            ext = "webm"
+            out_bytes = audio_bytes
+        elif "mpeg" in mime_low or "mp3" in mime_low:
+            ext = "mp3"
+            out_bytes = audio_bytes
+        else:
+            ext = "wav"
+            out_bytes = audio_bytes
+
+        audio_path = dbg_dir / f"{stem}.{ext}"
+        meta_path = dbg_dir / f"{stem}.json"
+        audio_path.write_bytes(out_bytes)
+        meta = {
+            "call_id": str(conversation_id),
+            "turn": int(turn_seq),
+            "audio_file": str(audio_path),
+            "audio_mime": audio_mime,
+            "sample_rate": int(sample_rate or 16000),
+            "transcript": transcript,
+            "low_confidence": bool(low_confidence),
+            "low_confidence_reason": low_confidence_reason,
+            "stt_config": stt_config or {},
+        }
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return str(audio_path)
+    except Exception as exc:
+        _STT_LOGGER.debug("Failed saving debug_audio turn (%s)", exc.__class__.__name__)
+        return None
 
 
 def merge_stt_fragments(fragments: List[str]) -> str:
-    """Deduplicate cumulative, repeated, punctuation-variant, and overlapping STT partial/final fragments."""
+    """Deduplicate cumulative, repeated, sentence-split, punctuation-variant, and overlapping STT partial/final fragments."""
     merged: List[str] = []
+    norm_clauses: List[str] = []
 
     def _norm(s: str) -> str:
         return re.sub(r"[\s,.\?!।]+", " ", (s or "").strip().lower()).strip()
 
+    # Expand internal sentence boundaries so duplicate chunks inside one STT string are also caught
+    expanded: List[str] = []
     for raw_f in fragments:
-        clean_f = " ".join((raw_f or "").strip().split())
-        if not clean_f:
+        txt_f = " ".join((raw_f or "").strip().split())
+        if not txt_f:
             continue
+        parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", txt_f) if p.strip()]
+        expanded.extend(parts if parts else [txt_f])
+
+    for clean_f in expanded:
         norm_f = _norm(clean_f)
         if not norm_f:
             continue
         norm_joined = _norm(" ".join(merged))
         if norm_joined and norm_f in norm_joined:
             continue
+        # Catch near-duplicate clauses separated by another sentence (e.g. 'లేదు sir, website ఏమీ' repeated twice)
+        dup_idx: Optional[int] = None
+        for idx_c, prev_c in enumerate(norm_clauses):
+            if norm_f == prev_c or norm_f in prev_c:
+                dup_idx = -2
+                break
+            if difflib.SequenceMatcher(None, prev_c, norm_f).ratio() >= 0.78:
+                dup_idx = idx_c
+                break
+        if dup_idx == -2:
+            continue
+        if dup_idx is not None:
+            if len(norm_f) > len(norm_clauses[dup_idx]):
+                merged[dup_idx] = clean_f
+                norm_clauses[dup_idx] = norm_f
+            continue
         if merged:
             norm_prev = _norm(merged[-1])
             if norm_f.startswith(norm_prev):
                 merged[-1] = clean_f
+                norm_clauses[-1] = norm_f
                 continue
             if norm_prev.startswith(norm_f):
-                continue
-            if difflib.SequenceMatcher(None, norm_prev, norm_f).ratio() >= 0.80:
-                if len(norm_f) >= len(norm_prev):
-                    merged[-1] = clean_f
                 continue
             prev_words = norm_prev.split()
             cur_words = norm_f.split()
@@ -160,9 +266,16 @@ def merge_stt_fragments(fragments: List[str]) -> str:
                 tail = " ".join(raw_cur_words[overlap_k:]).strip()
                 if tail:
                     merged.append(tail)
+                    norm_clauses.append(_norm(tail))
                 continue
         merged.append(clean_f)
+        norm_clauses.append(norm_f)
     return " ".join(merged).strip()
+
+
+def deduplicate_stt_transcript(text: str) -> str:
+    """Remove duplicated STT partial/final clauses inside a single transcript string."""
+    return merge_stt_fragments([text or ""])
 
 
 def _resolve_stt_language_code(validated_lang: str, stt_mode: str) -> str:
@@ -199,48 +312,8 @@ def _infer_audio_filename_and_codec(audio_bytes: bytes) -> tuple[str, str]:
 
 
 def collect_contextual_keyterms(db: Optional[Session], *, limit: int = 50) -> List[str]:
-    """Build deduplicated contextual keyterms with a 30s cache to avoid DB hits on hot STT turns."""
-    cache_key = f"{_db_bind_key(db)}:{limit}"
-    now = time.monotonic()
-    cached = _KEYTERMS_CACHE.get(cache_key)
-    if cached is not None and (now - cached[0]) <= _STT_META_CACHE_TTL_SECONDS:
-        return list(cached[1])
-
-    terms: List[str] = []
-    seen = set()
-
-    def _add(term: str) -> None:
-        clean = re.sub(r"\s+", " ", (term or "").strip())
-        if not clean or len(clean) < 2 or clean.lower() in seen:
-            return
-        seen.add(clean.lower())
-        terms.append(clean)
-
-    for base in DEFAULT_DOMAIN_KEYTERMS:
-        _add(base)
-
-    if db is not None:
-        try:
-            names = db.execute(select(Customer.name).limit(30)).scalars().all()
-            for name in names:
-                _add(name)
-                for part in str(name).split():
-                    if len(part) >= 3:
-                        _add(part)
-            doc_names = db.execute(select(KnowledgeDocument.name).limit(20)).scalars().all()
-            for dname in doc_names:
-                stem = re.sub(r"\.[a-z0-9]+$", "", str(dname), flags=re.IGNORECASE)
-                for token in re.split(r"[_\-\s]+", stem):
-                    if len(token) >= 3:
-                        _add(token)
-        except Exception:
-            pass
-
-    result = terms[: max(1, min(limit, 50))]
-    if len(_KEYTERMS_CACHE) > 24:
-        _KEYTERMS_CACHE.clear()
-    _KEYTERMS_CACHE[cache_key] = (now, list(result))
-    return result
+    """Disabled: product, plan, KB, and place keyterms are not sent to STT to prevent keyword hallucinations."""
+    return []
 
 
 _TEST_LEAD_TOKENS = (
@@ -328,7 +401,7 @@ async def transcribe_sarvam_audio(
     input_audio_codec: Optional[str] = None,
     allow_name_ambiguity: bool = True,
 ) -> Dict[str, Any]:
-    """Transcribe audio bytes asynchronously via Sarvam Saaras v4 with keyterm prompting and retries."""
+    """Transcribe audio bytes asynchronously via plain Sarvam Saaras v4 (no prompts, keyterms, or hints)."""
     if not audio_bytes or len(audio_bytes) < 64:
         raise SarvamSttError("EMPTY_AUDIO", "No audio was received. Please speak again.")
     if len(audio_bytes) > settings.SARVAM_MAX_AUDIO_BYTES:
@@ -344,9 +417,20 @@ async def transcribe_sarvam_audio(
     validated = validate_language(language, allow_auto=True)
     stt_mode = mode or settings.SARVAM_STT_MODE or "codemix"
     lang_code = _resolve_stt_language_code(validated, stt_mode)
-    terms = keyterms if keyterms is not None else collect_contextual_keyterms(db)
     filename, detected_codec = _infer_audio_filename_and_codec(audio_bytes)
     codec = input_audio_codec or detected_codec
+    rest_config_log: Dict[str, Any] = {
+        "model": settings.SARVAM_STT_MODEL,
+        "mode": stt_mode,
+        "language_code": lang_code,
+        "input_audio_codec": codec,
+        "filename": filename,
+        "bytes": len(audio_bytes),
+    }
+    _STT_LOGGER.info(
+        "STT_RAW_REQUEST_CONFIG path=rest config=%s",
+        json.dumps(rest_config_log, ensure_ascii=False),
+    )
 
     t0 = time.perf_counter()
     last_exc: Optional[Exception] = None
@@ -364,8 +448,6 @@ async def transcribe_sarvam_audio(
             }
             if codec:
                 kwargs["input_audio_codec"] = codec
-            if terms and settings.SARVAM_STT_MODEL == "saaras:v4":
-                kwargs["keyterms"] = terms[:50]
             response = await asyncio.wait_for(
                 client.speech_to_text.transcribe(**kwargs),
                 timeout=settings.SARVAM_TIMEOUT_SECONDS,
@@ -412,12 +494,21 @@ async def transcribe_sarvam_audio(
         )
 
     stt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    raw_transcript = (getattr(response, "transcript", None) or "").strip()
+    raw_transcript_unmodified = getattr(response, "transcript", None)
+    raw_lang_resp = getattr(response, "language_code", None)
+    _STT_LOGGER.info(
+        "STT_RAW_RESPONSE path=rest model=%s raw_transcript=%r detected_lang=%s stt_ms=%s",
+        settings.SARVAM_STT_MODEL,
+        raw_transcript_unmodified,
+        raw_lang_resp,
+        stt_ms,
+    )
+    raw_transcript = (raw_transcript_unmodified or "").strip()
     if not raw_transcript:
         raise SarvamSttError("EMPTY_SPEECH", "No speech was detected in the recording. Please try again.")
 
     resolved_lang, raw_lang_code = _normalize_sarvam_lang(
-        getattr(response, "language_code", None),
+        raw_lang_resp,
         fallback_language,
         raw_transcript,
     )
@@ -430,6 +521,7 @@ async def transcribe_sarvam_audio(
     return {
         "text": raw_transcript,
         "raw_transcript": raw_transcript,
+        "request_config": rest_config_log,
         "language": resolved_lang,
         "requested_language": validated,
         "detected_language": raw_lang_code,
@@ -439,7 +531,7 @@ async def transcribe_sarvam_audio(
         "stt_ms": stt_ms,
         "provider": "sarvam",
         "model": settings.SARVAM_STT_MODEL,
-        "keyterms_count": len(terms[:50]),
+        "keyterms_count": 0,
         "ambiguous_entity": ambiguous,
     }
 
@@ -475,7 +567,7 @@ async def transcribe_sarvam_pcm(
 
 
 class SarvamStreamingSttSession:
-    """Async realtime WebSocket wrapper around Sarvam Saaras v4 speech_to_text_streaming."""
+    """Async realtime WebSocket wrapper around plain Sarvam Saaras v4 speech_to_text_streaming (no keyterms or prompts)."""
 
     def __init__(
         self,
@@ -489,7 +581,7 @@ class SarvamStreamingSttSession:
         on_vad_signal: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> None:
         self.language = validate_language(language, allow_auto=True)
-        self.keyterms = (keyterms or [])[:50]
+        self.keyterms: List[str] = []  # Never send keyterms/hints to live streaming STT
         self.sample_rate = int(sample_rate)
         self.input_audio_codec = input_audio_codec
         self.high_vad_sensitivity = high_vad_sensitivity
@@ -499,6 +591,8 @@ class SarvamStreamingSttSession:
         self._ws = None
         self._recv_task: Optional[asyncio.Task] = None
         self._final_transcripts: List[str] = []
+        self._raw_transcripts: List[str] = []
+        self.request_config: Dict[str, Any] = {}
         self._last_lang: Optional[str] = None
         self._done_event = asyncio.Event()
         self._audio_sent = False
@@ -514,17 +608,22 @@ class SarvamStreamingSttSession:
         client = _get_sarvam_stt_client(api_key)
         stt_mode = settings.SARVAM_STT_MODE or "codemix"
         lang_code = _resolve_stt_language_code(self.language, stt_mode)
-        self._ctx_mgr = client.speech_to_text_streaming.connect(
-            language_code=lang_code,
-            model=settings.SARVAM_STT_MODEL,
-            mode=stt_mode,
-            keyterms=json.dumps(self.keyterms) if self.keyterms else None,
-            sample_rate=str(self.sample_rate),
-            high_vad_sensitivity="true" if self.high_vad_sensitivity else "false",
-            vad_signals="true",
-            flush_signal="true",
-            input_audio_codec=self.input_audio_codec,
+        ws_kwargs: Dict[str, Any] = {
+            "language_code": lang_code,
+            "model": settings.SARVAM_STT_MODEL,
+            "mode": stt_mode,
+            "sample_rate": str(self.sample_rate),
+            "high_vad_sensitivity": "true" if self.high_vad_sensitivity else "false",
+            "vad_signals": "true",
+            "flush_signal": "true",
+            "input_audio_codec": self.input_audio_codec,
+        }
+        self.request_config = dict(ws_kwargs)
+        _STT_LOGGER.info(
+            "STT_RAW_REQUEST_CONFIG path=ws_stream config=%s",
+            json.dumps(self.request_config, ensure_ascii=False),
         )
+        self._ctx_mgr = client.speech_to_text_streaming.connect(**ws_kwargs)
         self._ws = await self._ctx_mgr.__aenter__()
         self._recv_task = asyncio.create_task(self._read_loop())
         return self
@@ -549,6 +648,7 @@ class SarvamStreamingSttSession:
     def reset_utterance(self) -> None:
         """Reset transcript accumulators between turns while keeping the continuous STT WS open."""
         self._final_transcripts.clear()
+        self._raw_transcripts.clear()
         self._audio_sent = False
         self._done_event = asyncio.Event()
 
@@ -564,9 +664,16 @@ class SarvamStreamingSttSession:
                 elif msg_type == "data" and data is not None:
                     text = getattr(data, "transcript", None) or (data.get("transcript") if isinstance(data, dict) else None)
                     lang = getattr(data, "language_code", None) or (data.get("language_code") if isinstance(data, dict) else None)
+                    _STT_LOGGER.info(
+                        "STT_RAW_RESPONSE path=ws_stream model=%s raw_transcript=%r detected_lang=%s",
+                        settings.SARVAM_STT_MODEL,
+                        text,
+                        lang,
+                    )
                     if lang:
                         self._last_lang = str(lang)
                     if text:
+                        self._raw_transcripts.append(str(text))
                         cand = str(text).strip()
                         merged_now = merge_stt_fragments([*self._final_transcripts, cand])
                         self._final_transcripts = [merged_now] if merged_now else []

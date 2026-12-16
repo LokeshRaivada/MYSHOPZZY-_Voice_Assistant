@@ -55,20 +55,21 @@ class Settings(BaseSettings):
     DEFAULT_ADMIN_NAME: str = "MyShopzzy Admin"
 
     # Modernized Voice & AI Stack: Sarvam AI (STT/TTS) + Google Gemini (LLM/Embeddings) + Qdrant
+    AGENT_NAME: str = "Pooja"
     SARVAM_API_KEY: Optional[str] = None
     SARVAM_BASE_URL: str = "https://api.sarvam.ai"
     SARVAM_STT_MODEL: str = "saaras:v4"
     SARVAM_STT_MODE: str = "codemix"
     SARVAM_TTS_MODEL: str = "bulbul:v4-flash"
-    SARVAM_TTS_SPEAKER_EN: str = "sunny_en_social"
-    SARVAM_TTS_SPEAKER_TE: str = "tarun_te_narration"
-    SARVAM_TTS_SPEAKER_HI: str = "tarun_hi_sales"
-    SARVAM_TTS_PACE: float = 0.98
-    TELEPHONY_TTS_SPEAKER_EN: str = "sunny_en_social"
-    TELEPHONY_TTS_SPEAKER_TE: str = "tarun_te_narration"
-    TELEPHONY_TTS_SPEAKER_HI: str = "tarun_hi_sales"
-    TELEPHONY_TTS_PACE: float = 0.96
-    TELEPHONY_TTS_TEMPERATURE: float = 0.40
+    SARVAM_TTS_SPEAKER_EN: str = "ishita_enhi_customer"
+    SARVAM_TTS_SPEAKER_TE: str = "pooja_te_conversation"
+    SARVAM_TTS_SPEAKER_HI: str = "kavya_hi_conversational"
+    SARVAM_TTS_PACE: float = 1.0
+    TELEPHONY_TTS_SPEAKER_EN: str = "ishita_enhi_customer"
+    TELEPHONY_TTS_SPEAKER_TE: str = "pooja_te_conversation"
+    TELEPHONY_TTS_SPEAKER_HI: str = "kavya_hi_conversational"
+    TELEPHONY_TTS_PACE: float = 1.0
+    TELEPHONY_TTS_TEMPERATURE: float = 0.75
     TELEPHONY_TTS_PITCH: float = 0.0
     TELEPHONY_USE_CLONED_VOICE: bool = False
     ENABLE_VOICE_BACKCHANNELS: bool = True
