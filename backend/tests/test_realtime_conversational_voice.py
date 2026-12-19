@@ -264,7 +264,7 @@ def test_multilingual_auto_detection_telugu_hindi_multiturn_rag_and_reconnect(
         te_ai = next(e for e in te_events if e.get("type") == "ai_response")
         assert te_ai["language"] == "Telugu"
         te_chunks = [e for e in te_events if e.get("type") == "tts_audio_chunk"]
-        assert te_chunks[0]["voice_id"] == "pooja_te_conversation"
+        assert te_chunks[0]["voice_id"] == "kavitha_te_conversation"
 
         # 2. Hindi turn -> keeps ONE session voice speaker locked while only language_code changes
         ws.send_json(
@@ -279,7 +279,7 @@ def test_multilingual_auto_detection_telugu_hindi_multiturn_rag_and_reconnect(
         hi_ai = next(e for e in hi_events if e.get("type") == "ai_response")
         assert hi_ai["language"] == "Hindi"
         hi_chunks = [e for e in hi_events if e.get("type") == "tts_audio_chunk"]
-        assert hi_chunks[0]["voice_id"] == te_chunks[0]["voice_id"] == "pooja_te_conversation"
+        assert hi_chunks[0]["voice_id"] == te_chunks[0]["voice_id"] == "kavitha_te_conversation"
 
         # 3. English RAG Turn 1
         ws.send_json(

@@ -83,10 +83,11 @@ export function VoiceAssistant({
         errorMessage={voice.errorMessage}
         ttsNotice={voice.ttsNotice}
         customerName={authUser?.role === 'CUSTOMER' ? authUser?.full_name || '' : ''}
-        activeSpeakerId={voice.activeSpeakerId}
+        activeSpeakerId={voice.selectedCallVoiceId || voice.activeSpeakerId}
         clonedVoice={voice.clonedVoice}
         callDirection={callDirection}
         onChangeCallDirection={setCallDirection}
+        onChangeVoice={voice.changeTestVoice}
         onStartCall={handleStartCall}
         onEndCall={voice.endConversation}
         onToggleMute={voice.toggleMute}

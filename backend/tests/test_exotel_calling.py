@@ -388,7 +388,7 @@ def test_telephony_personas_pronunciation_normalization_and_echo_immune_vad():
     from app.services import sarvam_tts_service as tts_svc
 
     assert tts_svc.resolve_telephony_speaker("English") == "ishita_enhi_customer"
-    assert tts_svc.resolve_telephony_speaker("Telugu") == "pooja_te_conversation"
+    assert tts_svc.resolve_telephony_speaker("Telugu") == "kavitha_te_conversation"
     assert tts_svc.resolve_telephony_speaker("Hindi") == "kavya_hi_conversational"
 
     normalized_en = call_orch_module.normalize_text_for_telephone_speech(

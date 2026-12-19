@@ -12,6 +12,9 @@ qdrant_storage/
 debug_audio/*
 !debug_audio/sample_cust_09_clothing.wav
 backend/audio_comparisons/
+backend/debug_audio/
+backend/logs/
+backend/tts_cache/
 voice_test/
 *.db
 *.sqlite*

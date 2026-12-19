@@ -38,7 +38,10 @@ const LANGUAGE_LOCALE_BADGES = {
 };
 
 const VOICE_FRIENDLY_LABELS = {
-  pooja_te_conversation: 'Pooja · Female Telugu',
+  'f786b574-daa5-4673-aa0c-cbe3e8534c02': 'Katie · Cartesia Sonic',
+  'cbf06104-2d6e-4bb1-aa87-d089cf0b908d': 'Katie Localized (telangana)',
+  'cf061d8b-a752-4865-81a2-57570a6e0565': 'Ramya · Cartesia',
+  '07bc462a-c644-49f1-baf7-82d5599131be': 'Sindhu · Cartesia',
   kavitha_te_conversation: 'Kavitha · Female Telugu',
   ishita_enhi_customer: 'Ishita · Female English/Hindi',
   simran_en_conversation: 'Simran · Female English',
@@ -93,6 +96,14 @@ export function getCallStatusText({
   return CALL_STATE_LABELS.listening;
 }
 
+const TEST_VOICE_OPTIONS = [
+  { id: 'kavitha_te_conversation', label: 'Sarvam Kavitha' },
+  { id: 'f786b574-daa5-4673-aa0c-cbe3e8534c02', label: 'Katie' },
+  { id: 'cbf06104-2d6e-4bb1-aa87-d089cf0b908d', label: 'Katie Localized (telangana)' },
+  { id: 'cf061d8b-a752-4865-81a2-57570a6e0565', label: 'Ramya' },
+  { id: '07bc462a-c644-49f1-baf7-82d5599131be', label: 'Sindhu' },
+];
+
 export function VoiceVisualizer({
   callPhase = 'pre_call',
   assistantState = 'idle',
@@ -109,10 +120,11 @@ export function VoiceVisualizer({
   errorMessage = '',
   ttsNotice = '',
   customerName = '',
-  activeSpeakerId = 'pooja_te_conversation',
+  activeSpeakerId = 'kavitha_te_conversation',
   clonedVoice = null,
   callDirection = 'inbound',
   onChangeCallDirection,
+  onChangeVoice,
   onStartCall,
   onEndCall,
   onToggleMute,
@@ -141,7 +153,7 @@ export function VoiceVisualizer({
 
   const activeVoiceLabel = clonedVoice?.voice_id
     ? `${clonedVoice.voice_name} (Cloned Voice)`
-    : VOICE_FRIENDLY_LABELS[activeSpeakerId] || 'Pooja · Female Telugu';
+    : VOICE_FRIENDLY_LABELS[activeSpeakerId] || 'Kavitha · Female Telugu';
 
   const localeBadge =
     LANGUAGE_LOCALE_BADGES[language] ||
@@ -253,9 +265,43 @@ export function VoiceVisualizer({
               </div>
             </div>
 
+            <div className="phone-lang-block">
+              <label className="phone-lang-label" htmlFor="precall-voice-select">
+                <Volume2 size={14} color="#7dd3fc" />
+                <span>Voice (Test)</span>
+              </label>
+              <div className="phone-lang-pills" role="radiogroup" aria-label="Select AI voice for testing">
+                {TEST_VOICE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={activeSpeakerId === opt.id}
+                    className={`phone-lang-pill ${activeSpeakerId === opt.id ? 'active' : ''}`}
+                    onClick={() => onChangeVoice?.(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <select
+                id="precall-voice-select"
+                className="sr-only-select"
+                value={activeSpeakerId}
+                onChange={(e) => onChangeVoice?.(e.target.value)}
+                aria-label="Voice"
+              >
+                {TEST_VOICE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="phone-voice-meta">
               <Volume2 size={14} color="#7dd3fc" />
-              <span>Voice Persona: {activeVoiceLabel}</span>
+              <span>Voice Persona: Kavitha ({activeVoiceLabel})</span>
             </div>
           </div>
 
@@ -378,7 +424,7 @@ export function VoiceVisualizer({
           </div>
 
           <div className="speaker-identity">
-            <h2 className="speaker-name">Pooja · MyShopzzy AI</h2>
+            <h2 className="speaker-name">Kavitha · MyShopzzy AI</h2>
             <p className="speaker-state-text">{aiCaption}</p>
           </div>
 

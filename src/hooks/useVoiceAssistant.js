@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { voiceWsClient } from '../services/websocket';
-import { settingsApi, voiceApi } from '../services/api';
+import { settingsApi, voiceApi, resolveBackendAssetUrl } from '../services/api';
 import {
   createTtsService,
   countVoicesByLanguage,
@@ -19,26 +19,26 @@ const BARGE_IN_MIN_RMS = 0.018;
 const BARGE_IN_MIN_DURATION_MS = 400;
 const BARGE_IN_MAX_DIP_MS = 120;
 const BARGE_IN_ECHO_GUARD_MS = 180;
-const SILENCE_HANGOVER_MS = 720;
-const SHORT_SPEECH_HANGOVER_MS = 650;
-const INCOMPLETE_SILENCE_HANGOVER_MS = 1520;
+export const SILENCE_HANGOVER_MS = 720;
+export const SHORT_SPEECH_HANGOVER_MS = 650;
+export const INCOMPLETE_SILENCE_HANGOVER_MS = 1450;
 const LONG_SPEECH_MIN_MS = 850;
 
 const _INCOMPLETE_TRAIL_RE =
-  /(?:,|మాది|మాకు|మేము|నాకు|నేను|అది|ఇది|లో|కి|ని|ను|లోనే|ద్వారా|through|అంటే|అనేవి|మరియు|కానీ|అయితే|నుంచి|వరకు|గురించి|కోసం|తర్వాత|and|or|but|so|because|with|for|to|that|which)[.!?।]*\s*$/i;
+  /(?:,|ఆ|మరో|మాది|మాకు|మేము|నాకు|నేను|అది|ఇది|ఏమో|లో|కి|ని|ను|లోనే|ద్వారా|through|అంటే|అనేవి|మరియు|కానీ|అయితే|నుంచి|వరకు|గురించి|కోసం|తర్వాత|ఇంకా|కాబట్టి|మేడం|మామ్|సార్|sir|madam|and|or|but|so|because|with|for|to|that|which)[.!?।]*\s*$/i;
 const _COMPLETE_SINGLE_WORD_RE =
-  /^(?:హా+|అవును|అవునండి|లేదు|లేదండి|సరే|ఓకే|కాదు|ధన్యవాదాలు|థాంక్స్|yes+|no+|ok(?:ay)?|sure|thanks?|thank|hello+|bye|lokesh|ramesh|pro|advance|[\d,]+)[.!?।]*$/i;
+  /^(?:హా+|అవును|అవునండి|లేదు|లేదండి|లేదమ్మా|సరే|ఓకే|కాదు|చేయండి|చెప్పండి|చూపించండి|చూస్తాం?|తీసుకుంటాను?|రేపు|ఈరోజు|ఎల్లుండి|ధన్యవాదాలు|థాంక్స్|yes+|no+|ok(?:ay)?|sure|thanks?|thank|hello+|bye|lokesh|ramesh|pro|advance|[\d,]+)[.!?।]*$/i;
 
-function isIncompleteUtteranceTranscript(partialSnap, utteranceElapsed) {
+export function isIncompleteUtteranceTranscript(partialSnap, _utteranceElapsed) {
   const s = String(partialSnap || '').trim();
   if (!s) return false;
+  if (_COMPLETE_SINGLE_WORD_RE.test(s)) return false;
   if (_INCOMPLETE_TRAIL_RE.test(s)) return true;
   const words = s.replace(/[.!?।]+$/g, '').trim().split(/\s+/).filter(Boolean);
-  if (words.length === 1 && /[.!?।]$/.test(s) && !_COMPLETE_SINGLE_WORD_RE.test(s)) {
+  if (words.length === 1 && !_COMPLETE_SINGLE_WORD_RE.test(s) && !/\d/.test(s)) {
     return true;
   }
-  // Only apply extra pause wait to single clearly unfinished fragment words, never complete multi-word answers like "లేదు sir website."
-  return utteranceElapsed >= 1500 && words.length === 1 && !_COMPLETE_SINGLE_WORD_RE.test(s) && !/\d/.test(s);
+  return false;
 }
 const BACKCHANNEL_MIN_SPEECH_MS = 4000;
 const IDLE_ROLLOVER_MS = 8000;
@@ -145,19 +145,48 @@ function getPreferredAudioMimeType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
 }
 
-export const CALL_LANGUAGES = ['English', 'Telugu', 'Hindi'];
+export const CALL_LANGUAGES = ['English', 'Telugu'];
 
 export const LANGUAGE_CONFIG = {
   English: { label: 'English (en-IN)', bcp47: 'en-IN' },
   Telugu: { label: 'Telugu (తెలుగు)', bcp47: 'te-IN' },
-  Hindi: { label: 'Hindi (हिन्दी)', bcp47: 'hi-IN' },
-  Auto: { label: 'Auto (Detect EN/TE/HI)', bcp47: 'auto' },
+  Auto: { label: 'Auto (Detect EN/TE)', bcp47: 'auto' },
 };
+
+export const DEFAULT_SARVAM_VOICE_ID = 'kavitha_te_conversation';
+export const DEFAULT_CARTESIA_VOICE_ID = 'f786b574-daa5-4673-aa0c-cbe3e8534c02';
+
+export const CALL_TEST_VOICE_OPTIONS = [
+  {
+    id: 'kavitha_te_conversation',
+    label: 'Sarvam Kavitha',
+    provider: 'sarvam',
+  },
+  {
+    id: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    label: 'Katie',
+    provider: 'cartesia',
+  },
+  {
+    id: 'cbf06104-2d6e-4bb1-aa87-d089cf0b908d',
+    label: 'Katie Localized (telangana)',
+    provider: 'cartesia',
+  },
+  {
+    id: 'cf061d8b-a752-4865-81a2-57570a6e0565',
+    label: 'Ramya',
+    provider: 'cartesia',
+  },
+  {
+    id: '07bc462a-c644-49f1-baf7-82d5599131be',
+    label: 'Sindhu',
+    provider: 'cartesia',
+  },
+];
 
 export const DEFAULT_MALE_SARVAM_VOICE_BY_LANG = {
   English: 'ishita_enhi_customer',
-  Telugu: 'pooja_te_conversation',
-  Hindi: 'kavya_hi_conversational',
+  Telugu: 'kavitha_te_conversation',
 };
 
 export const VOICE_STATES = {
@@ -216,7 +245,7 @@ export function useVoiceAssistant({
   const [llmMode, setLlmMode] = useState('standby');
   const [audioLevels, setAudioLevels] = useState(IDLE_BARS);
   const [aiAudioLevels, setAiAudioLevels] = useState(IDLE_BARS);
-  const [ttsProvider, setTtsProvider] = useState('sarvam'); // sarvam | browser
+  const [ttsProvider, setTtsProvider] = useState('sarvam'); // sarvam | cartesia | browser
   const [sarvamReady, setSarvamReady] = useState(false);
   const [sarvamVoices, setSarvamVoices] = useState([]);
   const [clonedVoice, setClonedVoice] = useState(null);
@@ -227,6 +256,7 @@ export function useVoiceAssistant({
   });
   const [ttsState, setTtsState] = useState('idle'); // idle | speaking | paused
   const [isTtsMuted, setIsTtsMuted] = useState(false);
+  const [ambienceEnabled, setAmbienceEnabled] = useState(true);
   const [browserVoices, setBrowserVoices] = useState([]);
   const [browserVoiceSelectionByLang, setBrowserVoiceSelectionByLang] = useState({
     English: '',
@@ -234,8 +264,11 @@ export function useVoiceAssistant({
     Hindi: '',
   });
   const [piperVoiceSelectionByLang, setPiperVoiceSelectionByLang] = useState({
-    ...DEFAULT_MALE_SARVAM_VOICE_BY_LANG,
+    English: DEFAULT_SARVAM_VOICE_ID,
+    Telugu: DEFAULT_SARVAM_VOICE_ID,
+    Hindi: DEFAULT_SARVAM_VOICE_ID,
   });
+  const [selectedCallVoiceId, setSelectedCallVoiceId] = useState(DEFAULT_SARVAM_VOICE_ID);
   const [ttsNotice, setTtsNotice] = useState('');
   const [lastSpokenReply, setLastSpokenReply] = useState({
     text: '',
@@ -252,6 +285,7 @@ export function useVoiceAssistant({
   const piperVoicesRef = useRef([]);
   const piperReadyRef = useRef(false);
   const ttsProviderRef = useRef('sarvam');
+  const selectedVoiceOverrideRef = useRef(false);
   const clonedVoiceRef = useRef(null);
   const statusLoadedRef = useRef(false);
   const statusPromiseRef = useRef(null);
@@ -276,6 +310,12 @@ export function useVoiceAssistant({
   const callDurationRef = useRef(0);
   const isMutedRef = useRef(false);
   const isTtsMutedRef = useRef(false);
+  const ambienceEnabledRef = useRef(true);
+  const ambienceConfigRef = useRef({
+    enabled: true,
+    volumeDb: -20.0,
+    url: '/api/v1/voice/ambience.wav',
+  });
   const ttsStateRef = useRef('idle');
   const isSessionActiveRef = useRef(false);
   const assistantStateRef = useRef(VOICE_STATES.IDLE);
@@ -383,7 +423,7 @@ export function useVoiceAssistant({
             voice_id: activeClone.voice_id,
             name: `${activeClone.voice_name} (Cloned Voice)`,
             language: '',
-            lang: 'en-IN · te-IN · hi-IN',
+            lang: 'en-IN · te-IN',
             localService: false,
             isCloned: true,
           },
@@ -411,23 +451,39 @@ export function useVoiceAssistant({
         tts_provider: 'sarvam',
         voice_id: activeClone.voice_id,
       });
-    } else if (!isSessionActiveRef.current) {
-      const targetLang =
-        languageRef.current === 'Auto' ? detectedLanguageRef.current : languageRef.current;
-        activeCallVoiceIdRef.current =
-        piperVoiceSelectionByLangRef.current[targetLang] ||
-        DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-        'pooja_te_conversation';
+    } else if (!isSessionActiveRef.current && !selectedVoiceOverrideRef.current) {
+      if (ttsMeta?.provider === 'cartesia') {
+        const cVoice = ttsMeta?.voice_id || DEFAULT_CARTESIA_VOICE_ID;
+        const nextSel = { English: cVoice, Telugu: cVoice, Hindi: cVoice };
+        setPiperVoiceSelectionByLang(nextSel);
+        piperVoiceSelectionByLangRef.current = nextSel;
+        setSelectedCallVoiceId(cVoice);
+        activeCallVoiceIdRef.current = cVoice;
+      } else {
+        const targetLang =
+          languageRef.current === 'Auto' ? detectedLanguageRef.current : languageRef.current;
+        const sVoice =
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] || 'kavitha_te_conversation';
+        const nextSel = { English: sVoice, Telugu: sVoice, Hindi: sVoice };
+        setPiperVoiceSelectionByLang(nextSel);
+        piperVoiceSelectionByLangRef.current = nextSel;
+        setSelectedCallVoiceId(sVoice);
+        activeCallVoiceIdRef.current = sVoice;
+      }
     }
 
     if (
       ready &&
+      !selectedVoiceOverrideRef.current &&
       (activeClone?.voice_id ||
         ttsMeta?.provider === 'sarvam' ||
-        ttsMeta?.provider === 'sarvam_voice_cloning')
+        ttsMeta?.provider === 'sarvam_voice_cloning' ||
+        ttsMeta?.provider === 'cartesia')
     ) {
-      setTtsProvider('sarvam');
-      ttsProviderRef.current = 'sarvam';
+      const nextServerProv =
+        ttsMeta?.provider === 'cartesia' && !activeClone?.voice_id ? 'cartesia' : 'sarvam';
+      setTtsProvider(nextServerProv);
+      ttsProviderRef.current = nextServerProv;
     }
   }, []);
 
@@ -447,6 +503,15 @@ export function useVoiceAssistant({
       .then((res) => {
         statusLoadedRef.current = true;
         applyVoiceStatusMeta(res.data?.tts, res.data?.cloned_voice);
+        if (res.data?.ambience && typeof res.data.ambience.enabled === 'boolean') {
+          ambienceConfigRef.current = {
+            enabled: Boolean(res.data.ambience.enabled),
+            volumeDb: Number(res.data.ambience.volume_db ?? -20.0),
+            url: res.data.ambience.url || '/api/v1/voice/ambience.wav',
+          };
+          ambienceEnabledRef.current = Boolean(res.data.ambience.enabled);
+          setAmbienceEnabled(Boolean(res.data.ambience.enabled));
+        }
         return res.data;
       })
       .catch(() => null)
@@ -640,7 +705,8 @@ export function useVoiceAssistant({
         backendOnline &&
         (hasClonedVoice ||
           ((ttsProviderRef.current === 'sarvam' ||
-            ttsProviderRef.current === 'sarvam_voice_cloning') &&
+            ttsProviderRef.current === 'sarvam_voice_cloning' ||
+            ttsProviderRef.current === 'cartesia') &&
             piperReadyRef.current));
 
       if (useSarvam && piperAdapterRef.current?.isSupported()) {
@@ -651,7 +717,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[targetLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-          'pooja_te_conversation';
+          'kavitha_te_conversation';
         speakingStartedAtRef.current = Date.now();
         setTtsState('speaking');
         setAssistantState(VOICE_STATES.ASSISTANT_SPEAKING);
@@ -835,6 +901,27 @@ export function useVoiceAssistant({
       if (payload.resumed && Array.isArray(payload.messages)) {
         onSessionRestored?.(payload.messages, convId);
       }
+      if (payload.ambience && typeof payload.ambience.enabled === 'boolean') {
+        const srvEnabled = Boolean(payload.ambience.enabled);
+        const srvVolDb = Number(payload.ambience.volume_db ?? -20.0);
+        const srvUrl = payload.ambience.url || '/api/v1/voice/ambience.wav';
+        ambienceConfigRef.current = {
+          enabled: srvEnabled,
+          volumeDb: srvVolDb,
+          url: srvUrl,
+        };
+        ambienceEnabledRef.current = srvEnabled;
+        setAmbienceEnabled(srvEnabled);
+        if (srvEnabled && !isTtsMutedRef.current && isSessionActiveRef.current) {
+          piperAdapterRef.current?.startAmbience?.({
+            url: resolveBackendAssetUrl(srvUrl),
+            volumeDb: srvVolDb,
+            enabled: true,
+          });
+        } else if (!srvEnabled) {
+          piperAdapterRef.current?.stopAmbience?.();
+        }
+      }
     });
 
     const unsubLang = voiceWsClient.on('language_updated', (payload) => {
@@ -986,6 +1073,11 @@ export function useVoiceAssistant({
         mediaType: payload.media_type,
         voiceId: payload.voice_id,
         textSegment: payload.text_segment || payload.text || '',
+        ttsProvider: payload.tts_provider || ttsProviderRef.current,
+        isSentenceStart: payload.is_sentence_start ?? null,
+        isSentenceEnd: payload.is_sentence_end ?? null,
+        gapBeforeMs: payload.gap_before_ms ?? null,
+        requestedSampleRate: payload.requested_sample_rate || payload.sample_rate || null,
       });
     });
 
@@ -1206,19 +1298,51 @@ export function useVoiceAssistant({
         clearTimeout(endDisconnectTimerRef.current);
         endDisconnectTimerRef.current = null;
       }
-      if (voiceWsClient.status === 'connected') {
-        voiceWsClient.disconnect();
+      const finalDur = callDurationRef.current;
+      const finishCallEnd = () => {
+        if (voiceWsClient.status === 'connected') {
+          voiceWsClient.disconnect();
+        }
+        if (payload?.end_call) {
+          stopMediaResources();
+          setIsSessionActive(false);
+          isSessionActiveRef.current = false;
+          setIsMuted(false);
+          setProcessingSubphase('');
+          setCallPhase('ended');
+          setAssistantState(VOICE_STATES.ENDED);
+          setCallDuration(0);
+          setLastTranscript('');
+        }
+        setActiveConversationId(null);
+        setEndedCallInfo((prev) => ({
+          durationSeconds: prev?.durationSeconds ?? finalDur,
+          formattedDuration: prev?.formattedDuration ?? formatDuration(finalDur),
+          summary: payload?.summary || prev?.summary || '',
+          conversationId: payload?.conversation_id || prev?.conversationId || null,
+          crmInsights: payload?.crm_insights || prev?.crmInsights || null,
+        }));
+        onSessionEnded?.(payload);
+      };
+      const isPlayingOutage =
+        Boolean(payload?.end_call) &&
+        (ttsStateRef.current === 'speaking' ||
+          piperAdapterRef.current?.getPlaybackState?.() === 'speaking');
+      if (isPlayingOutage) {
+        let waitElapsedMs = 0;
+        const waitTimer = setInterval(() => {
+          waitElapsedMs += 200;
+          const stillSpeaking =
+            ttsStateRef.current === 'speaking' ||
+            piperAdapterRef.current?.getPlaybackState?.() === 'speaking';
+          if (!stillSpeaking || waitElapsedMs >= 6500) {
+            clearInterval(waitTimer);
+            finishCallEnd();
+          }
+        }, 200);
+      } else {
+        finishCallEnd();
       }
-      setActiveConversationId(null);
-      setEndedCallInfo((prev) => ({
-        durationSeconds: prev?.durationSeconds ?? callDurationRef.current,
-        formattedDuration:
-          prev?.formattedDuration ?? formatDuration(callDurationRef.current),
-        summary: payload?.summary || prev?.summary || '',
-        conversationId: payload?.conversation_id || prev?.conversationId || null,
-        crmInsights: payload?.crm_insights || prev?.crmInsights || null,
-      }));
-      onSessionEnded?.(payload);
     });
 
     return () => {
@@ -1490,6 +1614,7 @@ export function useVoiceAssistant({
       mediaRecorderRef.current = null;
     }
     stopTtsPlayback();
+    piperAdapterRef.current?.stopAmbience?.();
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -1576,7 +1701,7 @@ export function useVoiceAssistant({
         clonedVoiceRef.current?.voice_id ||
         activeCallVoiceIdRef.current ||
         piperVoiceSelectionByLangRef.current[voiceLang] ||
-        'pooja_te_conversation';
+        'kavitha_te_conversation';
       return voiceWsClient.sendJson({
         type: 'user_message',
         utterance_id: uttId,
@@ -1602,15 +1727,17 @@ export function useVoiceAssistant({
     }
     setTtsNotice('');
 
+    const resolvedNextLang =
+      nextLang === 'Auto' ? detectedLanguageRef.current : nextLang;
     const nextVoiceId =
       clonedVoiceRef.current?.voice_id ||
       (isSessionActiveRef.current && activeCallVoiceIdRef.current
         ? activeCallVoiceIdRef.current
         : nextLang === 'Auto' || nextLang === 'Telugu'
-        ? piperVoiceSelectionByLangRef.current.Telugu || 'pooja_te_conversation'
-        : piperVoiceSelectionByLangRef.current[targetLang] ||
-          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[targetLang] ||
-          'pooja_te_conversation');
+        ? piperVoiceSelectionByLangRef.current.Telugu || 'kavitha_te_conversation'
+        : piperVoiceSelectionByLangRef.current[resolvedNextLang] ||
+          DEFAULT_MALE_SARVAM_VOICE_BY_LANG[resolvedNextLang] ||
+          'kavitha_te_conversation');
     activeCallVoiceIdRef.current = nextVoiceId;
 
     voiceWsClient.updateParams({
@@ -1670,6 +1797,7 @@ export function useVoiceAssistant({
       const nextMuted = !prev;
       isTtsMutedRef.current = nextMuted;
       if (nextMuted) {
+        piperAdapterRef.current?.stopAmbience?.();
         if (ttsStateRef.current !== 'idle') {
           stopTtsPlayback();
           if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
@@ -1681,21 +1809,80 @@ export function useVoiceAssistant({
         setTtsNotice('AI voice output muted.');
       } else {
         setTtsNotice('');
+        if (isSessionActiveRef.current && ambienceEnabledRef.current) {
+          piperAdapterRef.current?.startAmbience?.({
+            url: resolveBackendAssetUrl(ambienceConfigRef.current.url),
+            volumeDb: ambienceConfigRef.current.volumeDb,
+            enabled: true,
+          });
+        }
       }
       return nextMuted;
     });
   }, [stopTtsPlayback]);
+
+  const toggleAmbience = useCallback((explicitNext = null) => {
+    setAmbienceEnabled((prev) => {
+      const next = typeof explicitNext === 'boolean' ? explicitNext : !prev;
+      ambienceEnabledRef.current = next;
+      ambienceConfigRef.current = {
+        ...ambienceConfigRef.current,
+        enabled: next,
+      };
+      if (next && isSessionActiveRef.current && !isTtsMutedRef.current) {
+        piperAdapterRef.current?.startAmbience?.({
+          url: resolveBackendAssetUrl(ambienceConfigRef.current.url),
+          volumeDb: ambienceConfigRef.current.volumeDb,
+          enabled: true,
+        });
+      } else {
+        piperAdapterRef.current?.stopAmbience?.();
+      }
+      return next;
+    });
+  }, []);
+
+  const changeTestVoice = useCallback((nextVoiceId) => {
+    const cleanId = (nextVoiceId || '').trim();
+    if (!cleanId) return;
+    selectedVoiceOverrideRef.current = true;
+    const matched = CALL_TEST_VOICE_OPTIONS.find((v) => v.id === cleanId);
+    const nextProvider = matched?.provider || (cleanId === 'kavitha_te_conversation' ? 'sarvam' : 'cartesia');
+    const nextSel = {
+      English: cleanId,
+      Telugu: cleanId,
+      Hindi: cleanId,
+    };
+    setPiperVoiceSelectionByLang(nextSel);
+    piperVoiceSelectionByLangRef.current = nextSel;
+    setSelectedCallVoiceId(cleanId);
+    activeCallVoiceIdRef.current = cleanId;
+    setTtsProvider(nextProvider);
+    ttsProviderRef.current = nextProvider;
+    setTtsNotice('');
+    voiceWsClient.updateParams({
+      tts_provider: nextProvider,
+      voice_id: cleanId,
+    });
+    if (voiceWsClient.status === 'connected') {
+      voiceWsClient.sendJson({ type: 'set_tts_provider', provider: nextProvider });
+      voiceWsClient.sendJson({ type: 'set_voice', voice_id: cleanId });
+    }
+  }, []);
 
   const selectVoice = useCallback((voiceURI) => {
     const activeLang =
       languageRef.current === 'Auto'
         ? detectedLanguageRef.current
         : languageRef.current;
-    if (ttsProviderRef.current === 'sarvam') {
+    if (ttsProviderRef.current === 'sarvam' || ttsProviderRef.current === 'cartesia') {
+      selectedVoiceOverrideRef.current = true;
       setPiperVoiceSelectionByLang((prev) => ({
         ...prev,
         [activeLang]: voiceURI,
       }));
+      setSelectedCallVoiceId(voiceURI || DEFAULT_SARVAM_VOICE_ID);
+      activeCallVoiceIdRef.current = voiceURI || DEFAULT_SARVAM_VOICE_ID;
       voiceWsClient.updateParams({ voice_id: voiceURI || undefined });
       if (voiceWsClient.status === 'connected') {
         voiceWsClient.sendJson({ type: 'set_voice', voice_id: voiceURI || null });
@@ -1711,7 +1898,12 @@ export function useVoiceAssistant({
 
   const changeTtsProvider = useCallback(
     (nextProvider) => {
-      const normalized = nextProvider === 'sarvam' ? 'sarvam' : 'browser';
+      const normalized =
+        nextProvider === 'cartesia'
+          ? 'cartesia'
+          : nextProvider === 'sarvam'
+            ? 'sarvam'
+            : 'browser';
       stopTtsPlayback();
       if (assistantStateRef.current === VOICE_STATES.ASSISTANT_SPEAKING) {
         setAssistantState(
@@ -1858,7 +2050,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-          'pooja_te_conversation';
+          'kavitha_te_conversation';
 
         setErrorMessage('');
         setProcessingSubphase('transcribing');
@@ -2015,7 +2207,7 @@ export function useVoiceAssistant({
                 : activeCallVoiceIdRef.current ||
                   piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
                   DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-                  'pooja_te_conversation');
+                  'kavitha_te_conversation');
 
             voiceWsClient.sendJson({
               type: 'audio_start',
@@ -2234,7 +2426,7 @@ export function useVoiceAssistant({
           activeCallVoiceIdRef.current ||
           piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
           DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-          'pooja_te_conversation';
+          'kavitha_te_conversation';
 
         setErrorMessage('');
         setProcessingSubphase('transcribing');
@@ -2317,7 +2509,7 @@ export function useVoiceAssistant({
                 : activeCallVoiceIdRef.current ||
                   piperVoiceSelectionByLangRef.current[activeVoiceLang] ||
                   DEFAULT_MALE_SARVAM_VOICE_BY_LANG[activeVoiceLang] ||
-                  'pooja_te_conversation');
+                  'kavitha_te_conversation');
 
             voiceWsClient.sendJson({
               type: 'audio_start',
@@ -2446,14 +2638,19 @@ export function useVoiceAssistant({
           }
           const effectiveVoiceLang =
             targetLanguage === 'Auto' ? detectedLanguageRef.current : targetLanguage;
+          const fallbackDefaultVoice =
+            ttsProviderRef.current === 'cartesia'
+              ? DEFAULT_CARTESIA_VOICE_ID
+              : DEFAULT_MALE_SARVAM_VOICE_BY_LANG[effectiveVoiceLang] ||
+                'kavitha_te_conversation';
           const activeVoiceId =
             clonedVoiceRef.current?.voice_id ||
             (targetLanguage === 'Auto'
-              ? piperVoiceSelectionByLangRef.current.Telugu || 'pooja_te_conversation'
-              : piperVoiceSelectionByLangRef.current[effectiveVoiceLang] ||
-                DEFAULT_MALE_SARVAM_VOICE_BY_LANG[effectiveVoiceLang] ||
-                'pooja_te_conversation');
+              ? piperVoiceSelectionByLangRef.current.Telugu || fallbackDefaultVoice
+              : piperVoiceSelectionByLangRef.current[effectiveVoiceLang] || fallbackDefaultVoice);
           activeCallVoiceIdRef.current = activeVoiceId;
+          const browserOutputSampleRate =
+            Number(piperAdapterRef.current?.getOutputSampleRate?.() || 0) || undefined;
           voiceWsClient.connect(
             {
               language: targetLanguage,
@@ -2461,6 +2658,7 @@ export function useVoiceAssistant({
                 ? 'sarvam'
                 : ttsProviderRef.current,
               voice_id: activeVoiceId,
+              output_sample_rate: browserOutputSampleRate,
               conversation_id: resumeConversationId || undefined,
               call_direction: callDirection || 'inbound',
               stream: '1',
@@ -2510,6 +2708,14 @@ export function useVoiceAssistant({
         setIsMuted(false);
         setCallDuration(0);
         setIsSessionActive(true);
+        isSessionActiveRef.current = true;
+        if (ambienceEnabledRef.current && !isTtsMutedRef.current) {
+          piperAdapterRef.current?.startAmbience?.({
+            url: resolveBackendAssetUrl(ambienceConfigRef.current.url),
+            volumeDb: ambienceConfigRef.current.volumeDb,
+            enabled: true,
+          });
+        }
         if (!backendOnline) {
           setCallPhase('active');
           setAssistantState(VOICE_STATES.LISTENING);
@@ -2718,11 +2924,13 @@ export function useVoiceAssistant({
     micNoiseControl,
     ttsState,
     isTtsMuted,
+    ambienceEnabled,
     ttsSupported,
     ttsNotice,
     availableVoices: activeVoices,
     selectedVoiceURI: voiceSelectionInfo.voiceURI,
-    activeSpeakerId: activeCallVoiceIdRef.current,
+    selectedCallVoiceId,
+    activeSpeakerId: activeCallVoiceIdRef.current || selectedCallVoiceId,
     hasNativeVoiceForLanguage: voiceSelectionInfo.hasNativeLanguageVoice,
     voiceAvailability,
     lastSpokenReply,
@@ -2737,6 +2945,7 @@ export function useVoiceAssistant({
     interruptSpeech,
     changeLanguage,
     changeTtsProvider,
+    changeTestVoice,
     setVolume,
     sendTextToWebSocket,
     speakResponse,
@@ -2745,6 +2954,7 @@ export function useVoiceAssistant({
     resumeTts,
     stopTts,
     toggleTtsMute,
+    toggleAmbience,
     selectVoice,
     previewDemoState,
   };

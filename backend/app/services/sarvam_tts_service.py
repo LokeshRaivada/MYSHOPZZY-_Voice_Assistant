@@ -3,7 +3,10 @@
 import asyncio
 import base64
 from dataclasses import dataclass
+import hashlib
 import logging
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
@@ -17,6 +20,7 @@ from app.services.voice_orchestrator import SUPPORTED_LANGUAGES, validate_langua
 logger = logging.getLogger("heits.sarvam_tts")
 _SARVAM_TTS_CLIENTS: Dict[Tuple[int, str, int, float], AsyncSarvamAI] = {}
 _PREGENERATED_GREETING_CACHE: Dict[Tuple[str, str, str, float], List[bytes]] = {}
+_TTS_DISK_CACHE_DIR = Path(__file__).resolve().parents[2] / "tts_cache"
 
 SUPPORTED_SARVAM_MODELS: Tuple[str, ...] = ("bulbul:v4-flash", "bulbul:v3")
 
@@ -179,6 +183,10 @@ def prepare_for_speech(
     if for_tts:
         clean = re.sub(r"\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+)\.([A-Za-z]{2,})\b", r"\1 at \2 dot \3", clean)
 
+    clean = re.sub(r"</?(?:speak|break|prosody|emphasis|say-as|sub|phoneme|audio|p|s)\b[^>]*>", " ", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\.{3,}", "…", clean)
+    clean = re.sub(r"(?:అచ్ఛా|అచ్చా)[!,.\s]*", "", clean)
+    clean = re.sub(r"\b(?:achch?a|haan)\b[!,.\s]*", "", clean, flags=re.IGNORECASE)
     clean = _CITATION_STRIP_RE.sub("", clean)
     clean = _MARKDOWN_STRIP_RE.sub("", clean)
     clean = _MARKDOWN_EDGE_UNDERSCORE_RE.sub("", clean)
@@ -339,7 +347,7 @@ def _get_sarvam_tts_client(api_key: str) -> AsyncSarvamAI:
 SARVAM_TTS_LANGUAGE_CODES: Dict[str, str] = {
     "English": "en-IN",
     "Telugu": "te-IN",
-    "Hindi": "hi-IN",
+    "Hindi": "en-IN",  # Hindi TTS path disabled: Telugu & English only
 }
 
 SARVAM_VOICE_CATALOG: List[Dict[str, Any]] = [
@@ -443,14 +451,7 @@ SARVAM_VOICE_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "voice_id": "kavitha_te_conversation",
-        "name": "Kavitha (Telugu · Conversational)",
-        "language": "Telugu",
-        "locale": "te-IN",
-        "sample_rate": 22050,
-    },
-    {
-        "voice_id": "pooja_te_conversation",
-        "name": "Pooja (Telugu · Conversational Female)",
+        "name": "Kavitha (Telugu · Conversational Female)",
         "language": "Telugu",
         "locale": "te-IN",
         "sample_rate": 22050,
@@ -516,10 +517,11 @@ SARVAM_VOICE_CATALOG: List[Dict[str, Any]] = [
 _DEFAULT_SPEAKER_BY_LANG: Dict[str, str] = {
     "English": settings.SARVAM_TTS_SPEAKER_EN,
     "Telugu": settings.SARVAM_TTS_SPEAKER_TE,
-    "Hindi": settings.SARVAM_TTS_SPEAKER_HI,
+    "Hindi": settings.SARVAM_TTS_SPEAKER_EN,
 }
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)(?:[.!?।॥]+|\n+)(?=\s|$)")
+# Keep ellipsis ('...' / '…') inside continuing sentences like 'అంటే…' without splitting to TTS prematurely.
+_SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)(?<!\.\.)(?:(?:\.(?!\.))|[!?।॥]+|\n+)(?=\s|$)")
 
 
 @dataclass
@@ -574,10 +576,12 @@ def trim_pcm_silence(
     max_tail_ms: int = 45,
     sentence_end: bool = False,
     threshold: int = 160,
+    trim_head: bool = True,
+    trim_tail: bool = True,
 ) -> bytes:
     """Trim dead digital silence from PCM16 mono edges (<=80ms at joins; <=250ms natural sentence tail)."""
     usable = len(pcm) - (len(pcm) % 2)
-    if usable <= 1600:
+    if usable <= 1600 or (not trim_head and not trim_tail):
         return pcm[:usable]
     import array as _arr
 
@@ -585,17 +589,21 @@ def trim_pcm_silence(
     samples.frombytes(pcm[:usable])
     n_samp = len(samples)
     start_i = 0
-    while start_i < n_samp and abs(samples[start_i]) <= threshold:
-        start_i += 1
+    if trim_head:
+        while start_i < n_samp and abs(samples[start_i]) <= threshold:
+            start_i += 1
     end_i = n_samp - 1
-    while end_i > start_i and abs(samples[end_i]) <= threshold:
-        end_i -= 1
+    if trim_tail:
+        while end_i > start_i and abs(samples[end_i]) <= threshold:
+            end_i -= 1
     if end_i <= start_i:
         return pcm[:usable]
-    eff_tail_ms = max(max_tail_ms, 220) if sentence_end else max_tail_ms
-    pad_head = min(start_i, max(1, int(sample_rate * (max_head_ms / 1000.0))))
-    pad_tail = min((n_samp - 1) - end_i, max(1, int(sample_rate * (eff_tail_ms / 1000.0))))
-    trimmed = samples[max(0, start_i - pad_head) : min(n_samp, end_i + 1 + pad_tail)]
+    eff_tail_ms = max(max_tail_ms, 250) if sentence_end else max_tail_ms
+    pad_head = min(start_i, max(1, int(sample_rate * (max_head_ms / 1000.0)))) if trim_head else 0
+    pad_tail = min((n_samp - 1) - end_i, max(1, int(sample_rate * (eff_tail_ms / 1000.0)))) if trim_tail else 0
+    slice_start = max(0, start_i - pad_head) if trim_head else 0
+    slice_end = min(n_samp, end_i + 1 + pad_tail) if trim_tail else n_samp
+    trimmed = samples[slice_start:slice_end]
     return trimmed.tobytes() if len(trimmed) >= 800 else pcm[:usable]
 
 
@@ -646,6 +654,44 @@ def clear_pregenerated_greeting_cache() -> None:
     _PREGENERATED_GREETING_CACHE.clear()
 
 
+def build_tts_disk_cache_path(
+    *,
+    provider: str,
+    model: str,
+    voice_id: str,
+    clean_text: str,
+    validated: str,
+    sample_rate: int = 22050,
+    pace: float = 1.0,
+    temperature: float = 0.0,
+    pitch: float = 0.0,
+) -> Path:
+    prov = re.sub(r"[^a-z0-9_-]", "", (provider or "sarvam").strip().lower()) or "sarvam"
+    sig = f"{prov}|{model}|{voice_id}|{pace:.3f}|{temperature:.3f}|{pitch:.3f}|{sample_rate}|{validated}|{clean_text}"
+    digest = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:24]
+    return _TTS_DISK_CACHE_DIR / f"{prov}_{digest}.wav"
+
+
+def _tts_disk_cache_path(
+    clean_text: str,
+    validated: str,
+    cfg: UnifiedVoiceConfig,
+    *,
+    provider: str = "sarvam",
+) -> Path:
+    return build_tts_disk_cache_path(
+        provider=provider,
+        model=cfg.model,
+        voice_id=cfg.speaker,
+        clean_text=clean_text,
+        validated=validated,
+        sample_rate=cfg.sample_rate,
+        pace=cfg.pace,
+        temperature=cfg.temperature,
+        pitch=cfg.pitch,
+    )
+
+
 async def _synth_wav_chunks_cached(
     text: str,
     *,
@@ -662,6 +708,19 @@ async def _synth_wav_chunks_cached(
     cached = _PREGENERATED_GREETING_CACHE.get(cache_key)
     if cached:
         return list(cached)
+
+    disk_path = _tts_disk_cache_path(clean, validated, cfg)
+    use_disk_cache = os.getenv("PYTEST_CURRENT_TEST") is None
+    if use_disk_cache and disk_path.exists():
+        try:
+            disk_wav = disk_path.read_bytes()
+            if len(disk_wav) > 44 and disk_wav[:4] == b"RIFF":
+                if len(_PREGENERATED_GREETING_CACHE) > 200:
+                    _PREGENERATED_GREETING_CACHE.clear()
+                _PREGENERATED_GREETING_CACHE[cache_key] = [disk_wav]
+                return [disk_wav]
+        except Exception:
+            pass
 
     pcm = b""
     if use_ws_stream:
@@ -715,6 +774,14 @@ async def _synth_wav_chunks_cached(
         if len(_PREGENERATED_GREETING_CACHE) > 200:
             _PREGENERATED_GREETING_CACHE.clear()
         _PREGENERATED_GREETING_CACHE[cache_key] = list(chunks)
+        if use_disk_cache:
+            try:
+                _TTS_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                tmp_p = disk_path.with_suffix(".wav.tmp")
+                tmp_p.write_bytes(chunks[0])
+                tmp_p.replace(disk_path)
+            except Exception:
+                pass
     return chunks
 
 
@@ -785,7 +852,7 @@ def get_reaction_pool_texts(*, language: str = "Telugu", honorific: str = "sir")
     """Return short natural first-chunk reaction clips (0.4-0.8s) matched to customer context."""
     validated = validate_language(language)
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
-    if validated == "English":
+    if validated in {"English", "Hindi"}:
         return [
             f"Yeah, {hon}.",
             "Oh, I see.",
@@ -795,17 +862,6 @@ def get_reaction_pool_texts(*, language: str = "Telugu", honorific: str = "sir")
             "Super.",
             "Good question.",
             "Sure.",
-        ]
-    if validated == "Hindi":
-        hi_h = hon if hon in {"sir", "madam"} else "जी"
-        return [
-            f"हाँ {hi_h}.",
-            "अच्छा!",
-            "ओह, बढ़िया.",
-            "ठीक है.",
-            "समझ गई.",
-            "सही है.",
-            "अच्छा सवाल है.",
         ]
     return [
         f"హా {hon}.",
@@ -891,7 +947,7 @@ def pick_context_reaction(
             ordered = ["Super sir.", "అవునా sir!", "చాలా బాగుంది.", f"హా {hon}."]
         else:
             ordered = [f"హా {hon}.", "సరే.", "అర్థమైంది sir."]
-    elif validated == "English":
+    else:
         hon = honorific if honorific in {"sir", "madam"} else "sir"
         if is_problem:
             ordered = ["I understand, sir.", "Got it.", f"Yeah, {hon}."]
@@ -901,16 +957,6 @@ def pick_context_reaction(
             ordered = ["Super sir.", "Oh nice.", "Right, right.", "Got it."]
         else:
             ordered = [f"Yeah, {hon}.", "Got it.", "Sure."]
-    else:
-        hi_h = honorific if honorific in {"sir", "madam"} else "जी"
-        if is_problem:
-            ordered = ["समझ गई, बहुत मुश्किल है.", "ठीक है.", f"हाँ {hi_h}."]
-        elif is_question:
-            ordered = [f"हाँ {hi_h}.", "बताती हूँ.", "ठीक है."]
-        elif is_business_share:
-            ordered = ["बढ़िया!", "अच्छा!", "सही है.", f"हाँ {hi_h}."]
-        else:
-            ordered = [f"हाँ {hi_h}.", "ठीक है.", "समझ गई."]
 
     for cand in ordered:
         if cand.strip().lower().rstrip(".!,।?") not in used_norm:
@@ -932,7 +978,7 @@ def get_cached_reaction_wav_chunks(
     cached = _PREGENERATED_GREETING_CACHE.get((clean, validated, cfg.speaker, cfg.pace))
     if cached:
         return list(cached), cfg
-    for fb_lang in ("Telugu", "English", "Hindi"):
+    for fb_lang in ("Telugu", "English"):
         fb_cfg = get_unified_voice_config(language=fb_lang, voice_id=voice_id, sample_rate=22050)
         fb = _PREGENERATED_GREETING_CACHE.get((clean, fb_lang, fb_cfg.speaker, fb_cfg.pace))
         if fb:
@@ -941,12 +987,10 @@ def get_cached_reaction_wav_chunks(
 
 
 def get_backchannel_pool_texts(*, language: str = "Telugu") -> List[str]:
-    """Very short soft backchannels emitted mid-speech without interrupting customer turn."""
+    """Very short soft backchannels emitted mid-speech without interrupting customer turn (Telugu/English only)."""
     validated = validate_language(language)
-    if validated == "English":
+    if validated in {"English", "Hindi"}:
         return ["Mm-hmm.", "Yeah.", "Right."]
-    if validated == "Hindi":
-        return ["हाँ.", "जी.", "हम्म."]
     return ["హా.", "అవును.", "హ్మ్."]
 
 
@@ -973,10 +1017,10 @@ def get_cached_backchannel_wav_chunks(
 
 
 def get_filler_pool_texts(*, language: str = "Telugu", honorific: str = "sir") -> List[str]:
-    """Return natural non-repeating backchannel filler pool (never 'ఒక్క second')."""
+    """Return natural non-repeating backchannel filler pool (Telugu & English only; never Hindi)."""
     validated = validate_language(language)
     hon = honorific if honorific in {"sir", "madam", "అండి"} else "sir"
-    if validated == "English":
+    if validated in {"English", "Hindi"}:
         h = f", {hon}" if hon in {"sir", "madam"} else ""
         return [
             f"Yes{h}.",
@@ -985,16 +1029,6 @@ def get_filler_pool_texts(*, language: str = "Telugu", honorific: str = "sir") -
             f"Sure{h}.",
             f"Got it{h}.",
             f"Good question{h}.",
-        ]
-    if validated == "Hindi":
-        hi_h = f" {hon}" if hon in {"sir", "madam"} else " जी"
-        return [
-            f"हाँ{hi_h}.",
-            "जी बिल्कुल.",
-            "अच्छा.",
-            f"ठीक है{hi_h}.",
-            f"समझ गई{hi_h}.",
-            f"अच्छा सवाल है{hi_h}.",
         ]
     return [
         f"హా {hon}.",
@@ -1076,6 +1110,32 @@ def get_cached_static_reply_wav_chunks(
     key = ((text or "").strip(), validated, cfg.speaker, cfg.pace)
     cached = _PREGENERATED_GREETING_CACHE.get(key)
     return (list(cached) if cached else []), cfg
+
+
+async def get_or_synth_static_reply_wav_chunks(
+    text: str,
+    *,
+    language: str = "Telugu",
+    voice_id: Optional[str] = None,
+    use_ws_stream: bool = True,
+) -> Tuple[List[bytes], UnifiedVoiceConfig]:
+    """Return cached or freshly synthesized WAV chunks for hold/outage/static phrases in unified Kavitha voice."""
+    validated = validate_language(language)
+    cfg = get_unified_voice_config(language=validated, voice_id=voice_id, sample_rate=22050)
+    clean = (text or "").strip()
+    if not clean:
+        return [], cfg
+    key = (clean, validated, cfg.speaker, cfg.pace)
+    cached = _PREGENERATED_GREETING_CACHE.get(key)
+    if cached:
+        return list(cached), cfg
+    chunks = await _synth_wav_chunks_cached(
+        clean,
+        validated=validated,
+        cfg=cfg,
+        use_ws_stream=use_ws_stream,
+    )
+    return chunks, cfg
 
 
 _TELEPHONY_SPEAKER_BY_LANG: Dict[str, str] = {
@@ -1808,9 +1868,9 @@ def schedule_tts_stt_audit(
     source: str = "rest",
     sample_rate: int = 22050,
 ) -> None:
-    """Schedule non-blocking Sarvam STT word-drop check on generated live TTS clips."""
-    import os
-
+    """Run Sarvam STT missing-words audit ONLY when explicitly requested via ENABLE_TTS_STT_AUDIT=1."""
+    if os.getenv("ENABLE_TTS_STT_AUDIT", "").strip().lower() not in {"1", "true", "yes"}:
+        return
     if os.getenv("PYTEST_CURRENT_TEST") is not None:
         return
     if not audio_bytes or not (expected_text or "").strip():

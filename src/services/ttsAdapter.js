@@ -434,6 +434,21 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
   let streamStartPerfMs = 0;
   let lastPlaybackSnapshot = { utteranceId: '', playedText: '', playedMs: 0 };
   let nextScheduleTime = 0;
+  // Cartesia-only streaming jitter buffer (~100ms pre-playback) and explicit sentence-gap state
+  let cartesiaPrebuffer = [];
+  let cartesiaPrebufferDurSec = 0;
+  let cartesiaPlaybackReleased = false;
+  let cartesiaFlushTimer = null;
+  let prevCartesiaSentenceEnded = false;
+  let loggedCartesiaRateForUtterance = '';
+
+  // Seamless continuous subtle office background ambience (strictly agent output only, bypasses outputAnalyser)
+  const ambienceBufferCache = new Map();
+  let ambienceSource = null;
+  let ambienceGain = null;
+  let ambienceLoadSeq = 0;
+  let ambienceLinearGain = Math.pow(10, -27.0 / 20);
+  let ambienceActive = false;
 
   const ensureOutputAnalyser = () => {
     if (outputAnalyser) return outputAnalyser;
@@ -464,8 +479,20 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     return Boolean(analyser);
   };
 
+  const clearCartesiaBuffer = () => {
+    if (cartesiaFlushTimer) {
+      clearTimeout(cartesiaFlushTimer);
+      cartesiaFlushTimer = null;
+    }
+    cartesiaPrebuffer = [];
+    cartesiaPrebufferDurSec = 0;
+    cartesiaPlaybackReleased = false;
+    prevCartesiaSentenceEnded = false;
+  };
+
   const stopScheduledWebAudio = () => {
     nextScheduleTime = 0;
+    clearCartesiaBuffer();
     for (const src of Array.from(scheduledSources)) {
       try {
         src.onended = null;
@@ -500,7 +527,170 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     }
   };
 
-  const tryScheduleWebAudioWav = (sessionId, bytes, voiceId = '', textSegment = '') => {
+  const scheduleCartesiaParsedWav = (
+    sessionId,
+    parsed,
+    voiceId = '',
+    textSegment = '',
+    {
+      isSentenceStart = null,
+      isSentenceEnd = null,
+      gapBeforeMs = null,
+      requestedSampleRate = null,
+    } = {}
+  ) => {
+    if (typeof window === 'undefined' || typeof globalThis.AudioBuffer === 'undefined') {
+      return false;
+    }
+    const analyser = ensureOutputAnalyser();
+    if (!analyser || !outputAudioCtx || !outputGain) {
+      return false;
+    }
+    if (outputAudioCtx.state === 'suspended') {
+      outputAudioCtx.resume().catch(() => {});
+    }
+    if (outputAudioCtx.state !== 'running') {
+      return false;
+    }
+    if (!parsed || !parsed.floatSamples?.length) {
+      return false;
+    }
+    try {
+      const reqHz = Number(requestedSampleRate || parsed.sampleRate || 0);
+      const browserHz = Number(outputAudioCtx.sampleRate || 0);
+      if (loggedCartesiaRateForUtterance !== streamUtteranceId || reqHz !== browserHz) {
+        loggedCartesiaRateForUtterance = streamUtteranceId || '__cartesia__';
+        console.info(
+          '[CartesiaTTS] sample_rate requested_hz=%d wav_header_hz=%d browser_ctx_hz=%d match=%s',
+          reqHz,
+          parsed.sampleRate,
+          browserHz,
+          parsed.sampleRate === browserHz
+        );
+      }
+
+      const buf = outputAudioCtx.createBuffer(
+        1,
+        parsed.floatSamples.length,
+        parsed.sampleRate
+      );
+      buf.copyToChannel(parsed.floatSamples, 0);
+      const src = outputAudioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(outputGain);
+
+      const now = outputAudioCtx.currentTime;
+      const cleanSeg = String(textSegment || '').trim();
+      // Only insert the 200ms inter-sentence gap strictly between sentences (never mid-sentence)
+      let interSentenceGap = 0;
+      if (typeof gapBeforeMs === 'number') {
+        interSentenceGap = gapBeforeMs > 0 ? gapBeforeMs / 1000 : 0;
+      } else if (prevCartesiaSentenceEnded && isSentenceStart !== false) {
+        interSentenceGap = 0.2;
+      }
+      const startAt = Math.max(
+        now + 0.02,
+        nextScheduleTime > 0 ? nextScheduleTime + interSentenceGap : 0
+      );
+      nextScheduleTime = startAt + buf.duration;
+      if (typeof isSentenceEnd === 'boolean') {
+        prevCartesiaSentenceEnded = isSentenceEnd;
+      } else if (cleanSeg && /[.!?।]\s*$/.test(cleanSeg)) {
+        prevCartesiaSentenceEnded = true;
+      } else if (isSentenceStart === false) {
+        prevCartesiaSentenceEnded = false;
+      }
+
+      if (cleanSeg) {
+        scheduledSegments.push({
+          utteranceId: streamUtteranceId,
+          startAt,
+          duration: buf.duration,
+          textSegment: cleanSeg,
+          ended: false,
+        });
+      }
+
+      if (!streamStarted) {
+        streamStarted = true;
+        streamStartPerfMs = Date.now();
+        streamCallbacks?.onStart?.({ voiceURI: voiceId || '' });
+      }
+
+      scheduledSources.add(src);
+      src.onended = () => {
+        scheduledSources.delete(src);
+        for (const seg of scheduledSegments) {
+          if (seg.startAt === startAt && seg.duration === buf.duration) {
+            seg.ended = true;
+            break;
+          }
+        }
+        try {
+          src.disconnect();
+        } catch {
+          // Ignore
+        }
+        if (sessionId !== activeSessionId) return;
+        if (
+          scheduledSources.size === 0 &&
+          cartesiaPrebuffer.length === 0 &&
+          streamQueue.length === 0 &&
+          !activeAudio &&
+          streamEnded &&
+          playbackState !== 'paused'
+        ) {
+          const endCb = streamCallbacks?.onEnd;
+          playbackState = 'idle';
+          resetStreamState();
+          endCb?.();
+        }
+      };
+
+      src.start(startAt);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const flushCartesiaPrebuffer = (sessionId) => {
+    if (sessionId !== activeSessionId) return false;
+    if (cartesiaFlushTimer) {
+      clearTimeout(cartesiaFlushTimer);
+      cartesiaFlushTimer = null;
+    }
+    cartesiaPlaybackReleased = true;
+    const items = cartesiaPrebuffer;
+    cartesiaPrebuffer = [];
+    cartesiaPrebufferDurSec = 0;
+    let ok = true;
+    for (const item of items) {
+      const scheduled = scheduleCartesiaParsedWav(
+        sessionId,
+        item.parsed,
+        item.voiceId,
+        item.textSegment,
+        item.meta
+      );
+      if (!scheduled) {
+        ok = false;
+        const blob = new Blob([item.bytes], { type: item.mediaType || 'audio/wav' });
+        const url = URL.createObjectURL(blob);
+        streamQueue.push({ url, voiceId: item.voiceId, textSegment: item.textSegment });
+        playNextStreamChunk(sessionId);
+      }
+    }
+    return ok;
+  };
+
+  const tryScheduleWebAudioWav = (
+    sessionId,
+    bytes,
+    voiceId = '',
+    textSegment = '',
+    { gapBeforeMs = null } = {}
+  ) => {
     if (typeof window === 'undefined' || typeof globalThis.AudioBuffer === 'undefined') {
       return false;
     }
@@ -530,10 +720,25 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
       src.connect(outputGain);
 
       const now = outputAudioCtx.currentTime;
-      const startAt = Math.max(now + 0.008, nextScheduleTime);
+      const cleanSeg = String(textSegment || '').trim();
+      const prevSeg =
+        cleanSeg && scheduledSegments.length > 0
+          ? scheduledSegments[scheduledSegments.length - 1]
+          : null;
+      const interSentenceGap =
+        typeof gapBeforeMs === 'number'
+          ? gapBeforeMs > 0
+            ? gapBeforeMs / 1000
+            : 0
+          : prevSeg && /[.!?।]\s*$/.test(prevSeg.textSegment || '')
+            ? 0.2
+            : 0;
+      const startAt = Math.max(
+        now + 0.008,
+        nextScheduleTime > 0 ? nextScheduleTime + interSentenceGap : 0
+      );
       nextScheduleTime = startAt + buf.duration;
 
-      const cleanSeg = String(textSegment || '').trim();
       if (cleanSeg) {
         scheduledSegments.push({
           utteranceId: streamUtteranceId,
@@ -743,8 +948,113 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     if (outputGain) {
       outputGain.gain.value = streamMuted ? 0 : clamped;
     }
+    if (ambienceGain) {
+      ambienceGain.gain.value = streamMuted ? 0 : ambienceLinearGain * clamped;
+    }
     if (activeAudio) {
       activeAudio.volume = streamMuted ? 0 : clamped;
+    }
+  };
+
+  const stopAmbience = () => {
+    ambienceLoadSeq += 1;
+    ambienceActive = false;
+    if (ambienceSource) {
+      try {
+        ambienceSource.onended = null;
+        ambienceSource.stop();
+        ambienceSource.disconnect();
+      } catch {
+        // Ignore already-stopped loop
+      }
+      ambienceSource = null;
+    }
+    if (ambienceGain) {
+      try {
+        ambienceGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      ambienceGain = null;
+    }
+  };
+
+  const startAmbience = async ({
+    url = '/api/v1/voice/ambience.wav',
+    volumeDb = -20.0,
+    enabled = true,
+  } = {}) => {
+    if (!enabled || !url || typeof window === 'undefined' || typeof fetch !== 'function') {
+      stopAmbience();
+      return false;
+    }
+    const analyser = ensureOutputAnalyser();
+    if (!analyser || !outputAudioCtx) {
+      return false;
+    }
+    if (outputAudioCtx.state === 'suspended') {
+      try {
+        await outputAudioCtx.resume();
+      } catch {
+        // Ignore resume failure
+      }
+    }
+    const clampedDb = Math.max(-40, Math.min(-12, Number(volumeDb ?? -20.0)));
+    ambienceLinearGain = Math.pow(10, clampedDb / 20);
+    if (ambienceActive && ambienceSource && ambienceGain && outputAudioCtx) {
+      try {
+        const targetGain = streamMuted ? 0 : ambienceLinearGain * streamVolume;
+        ambienceGain.gain.setTargetAtTime(targetGain, outputAudioCtx.currentTime, 0.08);
+        return true;
+      } catch {
+        // Fall through to recreate source cleanly
+      }
+    }
+    const seq = ++ambienceLoadSeq;
+
+    try {
+      let decoded = ambienceBufferCache.get(url);
+      if (!decoded) {
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        const arrBuf = await res.arrayBuffer();
+        decoded = await outputAudioCtx.decodeAudioData(arrBuf.slice(0));
+        ambienceBufferCache.set(url, decoded);
+      }
+      if (seq !== ambienceLoadSeq || !outputAudioCtx) {
+        return false;
+      }
+      if (outputAudioCtx.state === 'suspended') {
+        try {
+          await outputAudioCtx.resume();
+        } catch {
+          // Ignore
+        }
+      }
+      stopAmbience();
+      ambienceLoadSeq = seq;
+      const gainNode = outputAudioCtx.createGain();
+      const targetGain = streamMuted ? 0 : ambienceLinearGain * streamVolume;
+      const nowCtx = outputAudioCtx.currentTime;
+      gainNode.gain.setValueAtTime(0.0, nowCtx);
+      gainNode.gain.linearRampToValueAtTime(targetGain, nowCtx + 0.18);
+
+      const src = outputAudioCtx.createBufferSource();
+      src.buffer = decoded;
+      src.loop = true;
+      src.connect(gainNode);
+      // Route strictly to destination (bypassing outputAnalyser & completely separate from mic capture/barge-in)
+      gainNode.connect(outputAudioCtx.destination);
+      src.start(nowCtx);
+      ambienceSource = src;
+      ambienceGain = gainNode;
+      ambienceActive = true;
+      if (typeof console !== 'undefined' && typeof console.info === 'function') {
+        console.info(`ambience on, file=${url}, volume=${clampedDb}dB`);
+      }
+      return true;
+    } catch {
+      return false;
     }
   };
 
@@ -845,6 +1155,11 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     mediaType = 'audio/wav',
     voiceId = '',
     textSegment = '',
+    ttsProvider = '',
+    isSentenceStart = null,
+    isSentenceEnd = null,
+    gapBeforeMs = null,
+    requestedSampleRate = null,
   } = {}) => {
     if (!streamCallbacks || playbackState === 'idle') {
       return false;
@@ -863,9 +1178,52 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     }
 
     const cleanSegment = String(textSegment || '').trim();
+    const isCartesia = String(ttsProvider || '').toLowerCase() === 'cartesia';
+    if (isCartesia && (mediaType || '').toLowerCase().includes('wav')) {
+      const parsed = parsePcm16Wav(bytes);
+      if (parsed && parsed.floatSamples.length) {
+        const meta = {
+          isSentenceStart,
+          isSentenceEnd,
+          gapBeforeMs,
+          requestedSampleRate,
+        };
+        if (cartesiaPlaybackReleased) {
+          if (scheduleCartesiaParsedWav(sessionId, parsed, voiceId, cleanSegment, meta)) {
+            return true;
+          }
+        } else {
+          const chunkDurSec = parsed.floatSamples.length / (parsed.sampleRate || 22050);
+          cartesiaPrebuffer.push({
+            bytes,
+            parsed,
+            mediaType,
+            voiceId,
+            textSegment: cleanSegment,
+            meta,
+          });
+          cartesiaPrebufferDurSec += chunkDurSec;
+          // Hold Cartesia playback start until ~100ms is buffered (or sentence/stream ends) to prevent early underruns
+          if (cartesiaPrebufferDurSec >= 0.1 || isSentenceEnd === true || streamEnded) {
+            flushCartesiaPrebuffer(sessionId);
+          } else if (!cartesiaFlushTimer) {
+            cartesiaFlushTimer = setTimeout(() => {
+              flushCartesiaPrebuffer(sessionId);
+            }, 115);
+          }
+          return true;
+        }
+      }
+    }
+
+    if (!isCartesia && cartesiaPrebuffer.length > 0 && !cartesiaPlaybackReleased) {
+      // Flush any preceding Cartesia hold/audio before chaining Sarvam fallback in the same queue
+      flushCartesiaPrebuffer(sessionId);
+    }
+
     if (
       (mediaType || '').toLowerCase().includes('wav') &&
-      tryScheduleWebAudioWav(sessionId, bytes, voiceId, cleanSegment)
+      tryScheduleWebAudioWav(sessionId, bytes, voiceId, cleanSegment, { gapBeforeMs })
     ) {
       return true;
     }
@@ -901,9 +1259,13 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
       return;
     }
     streamEnded = true;
+    if (cartesiaPrebuffer.length > 0 && !cartesiaPlaybackReleased) {
+      flushCartesiaPrebuffer(activeSessionId);
+    }
     if (
       !activeAudio &&
       streamQueue.length === 0 &&
+      cartesiaPrebuffer.length === 0 &&
       scheduledSources.size === 0 &&
       playbackState !== 'paused'
     ) {
@@ -1112,10 +1474,17 @@ export function createSarvamTtsAdapter({ apiSynthesizeFn, getVoicesFn } = {}) {
     getLanguageAvailability: () => countVoicesByLanguage(getVoices()),
     getPlaybackState: () => playbackState,
     unlockAudio,
+    getOutputSampleRate: () => {
+      ensureOutputAnalyser();
+      return Number(outputAudioCtx?.sampleRate || 0);
+    },
     getOutputAmplitude,
     getOutputLevels,
     getPlaybackSnapshot,
     playSoftBackchannel,
+    startAmbience,
+    stopAmbience,
+    isAmbienceActive: () => ambienceActive,
     setVolume,
     startStream,
     enqueueChunk,

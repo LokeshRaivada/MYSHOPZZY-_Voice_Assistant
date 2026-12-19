@@ -536,7 +536,7 @@ async def exotel_media_websocket(websocket: WebSocket) -> None:
                 )
                 transcript_history.append({"speaker": "ai", "content": fb_text})
                 playback_task = asyncio.create_task(
-                    send_bot_audio(fb_text, fb_lang, f"fallback-{turn_idx}")
+                    send_bot_audio(fb_text, fb_lang, f"fallback-{turn_counter}")
                 )
                 await playback_task
                 return

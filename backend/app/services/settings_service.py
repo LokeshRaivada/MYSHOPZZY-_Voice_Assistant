@@ -31,6 +31,7 @@ _LEGACY_VOICES = {
     "en_us-amy-medium",
     "te_in-padmavathi-medium",
     "hi_in-rohan-medium",
+    "pooja_te_conversation",
 }
 
 
@@ -82,7 +83,7 @@ class SettingsService:
         if (row.tts_provider or "").strip().lower() in _LEGACY_TTS:
             fixes["tts_provider"] = "sarvam-bulbul-v4-flash"
         if (row.voice_profile or "").strip().lower() in _LEGACY_VOICES:
-            fixes["voice_profile"] = app_config.SARVAM_TTS_SPEAKER_TE or "pooja_te_conversation"
+            fixes["voice_profile"] = app_config.SARVAM_TTS_SPEAKER_TE or "kavitha_te_conversation"
         if "heits" in (row.escalation_queue or "").lower():
             fixes["escalation_queue"] = "MyShopzzy Sales & Onboarding Team"
         if not fixes:
@@ -118,7 +119,7 @@ class SettingsService:
             ai_model=app_config.GEMINI_MODEL or "gemini-2.5-flash",
             stt_provider="sarvam-saaras-v4",
             tts_provider="sarvam-bulbul-v4-flash",
-            voice_profile=app_config.SARVAM_TTS_SPEAKER_TE or "pooja_te_conversation",
+            voice_profile=app_config.SARVAM_TTS_SPEAKER_TE or "kavitha_te_conversation",
             speech_pace=float(getattr(app_config, "SARVAM_TTS_PACE", 1.0)),
             escalation_message=DEFAULT_ESCALATION_MESSAGE,
         )

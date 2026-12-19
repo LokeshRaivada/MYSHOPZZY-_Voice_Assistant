@@ -246,13 +246,13 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
     assert s3["discovery_complete"] is True
     assert "Advance" in s3["plan_hint"]
 
-    # Pooja Tenglish step-1 greetings, website enquiry opening, honorifics, & special routes
-    assert "Pooja" in orch_mod.GREETING_TEXTS["English"]
-    assert "Pooja" in orch_mod.GREETING_TEXTS["Telugu"]
+    # Kavitha Tenglish step-1 greetings, website enquiry opening, honorifics, & special routes
+    assert "Kavitha" in orch_mod.GREETING_TEXTS["English"]
+    assert "Kavitha" in orch_mod.GREETING_TEXTS["Telugu"]
     assert "MyShopzzy" in orch_mod.GREETING_TEXTS["Telugu"]
     assert "నమస్కారం అండి" not in orch_mod.GREETING_TEXTS["Telugu"]
     expected_stage1 = (
-        "Hello sir, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. "
+        "Hello sir, నేను MyShopzzy నుంచి Kavitha మాట్లాడుతున్నా. "
         "మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా sir?"
     )
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Ravi Kumar") == expected_stage1
@@ -261,15 +261,15 @@ def test_consultative_discovery_state_and_prompt_guidance(tmp_path, monkeypatch)
     assert orch_mod.build_initial_greeting(language="Telugu", customer_name="Web Voice Visitor") == expected_stage1
     assert (
         orch_mod.build_initial_greeting(language="Telugu", customer_name="Sunitha", customer_gender="female")
-        == "Hello madam, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా madam?"
+        == "Hello madam, నేను MyShopzzy నుంచి Kavitha మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా madam?"
     )
     assert (
         orch_mod.build_initial_greeting(language="Telugu", honorific="అండి")
-        == "Hello అండి, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా అండి?"
+        == "Hello అండి, నేను MyShopzzy నుంచి Kavitha మాట్లాడుతున్నా. మీరు మా Instagram reel చూసి e-commerce website కోసం enquiry చేశారు కదా అండి?"
     )
     assert "నమస్కారం అండి" not in expected_stage1
     assert "website visitor" not in expected_stage1.lower()
-    assert "Pooja" in orch_mod.OUTBOUND_GREETING_TEXTS["Hindi"]
+    assert "Kavitha" in orch_mod.OUTBOUND_GREETING_TEXTS["Hindi"]
 
     # Step B after opening reply asks for two minutes with honorific and never mixes sir + అండి
     step_b = orch_mod._analyze_sales_discovery_state(

@@ -68,7 +68,7 @@ def warm_stt_client() -> None:
 SARVAM_LANGUAGE_CODES: Dict[str, str] = {
     "English": "en-IN",
     "Telugu": "te-IN",
-    "Hindi": "hi-IN",
+    "Hindi": "en-IN",  # Hindi STT path disabled: route Hindi callers to simple English replies
     "Auto": "te-IN",
 }
 
@@ -77,8 +77,8 @@ SARVAM_CODE_TO_LANGUAGE: Dict[str, str] = {
     "en-in": "English",
     "te": "Telugu",
     "te-in": "Telugu",
-    "hi": "Hindi",
-    "hi-in": "Hindi",
+    "hi": "English",
+    "hi-in": "English",
 }
 
 # Intentionally empty: passing product/plan/place hints to Saaras v4 causes STT hallucinations.
@@ -279,9 +279,11 @@ def deduplicate_stt_transcript(text: str) -> str:
 
 
 def _resolve_stt_language_code(validated_lang: str, stt_mode: str) -> str:
-    """Use Telugu code-mixed ('te-IN' with mode='codemix') for Auto/Tenglish so EN stays Latin without BN/TA drift."""
+    """Use Telugu code-mixed ('te-IN' with mode='codemix') for Auto/Tenglish; Hindi STT disabled."""
     if validated_lang == "Auto":
         return "te-IN"
+    if validated_lang == "Hindi":
+        return "unknown" if stt_mode == "codemix" else "en-IN"
     if validated_lang == "English" and stt_mode == "codemix":
         return "unknown"
     return SARVAM_LANGUAGE_CODES.get(validated_lang, "te-IN")

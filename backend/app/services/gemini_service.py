@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
+from datetime import datetime, timezone
 import logging
 import random
 import re
@@ -137,12 +138,15 @@ def _build_generate_config(
     temperature: float,
     max_tokens: int,
     model_name: Optional[str] = None,
+    response_mime_type: Optional[str] = None,
 ) -> types.GenerateContentConfig:
     kwargs: Dict[str, Any] = {
         "system_instruction": system_prompt,
         "temperature": temperature,
         "max_output_tokens": max_tokens,
     }
+    if response_mime_type:
+        kwargs["response_mime_type"] = response_mime_type
     resolved_m = (model_name or settings.GEMINI_MODEL or "gemini-2.5-flash").lower()
     thinking_cls = getattr(types, "ThinkingConfig", None)
     budget = getattr(settings, "GEMINI_VOICE_THINKING_BUDGET", None)
@@ -152,7 +156,8 @@ def _build_generate_config(
         and budget >= 0
         and resolved_m.startswith("gemini-2.5")
     ):
-        kwargs["thinking_config"] = thinking_cls(thinking_budget=int(budget))
+        eff_budget = max(128, int(budget)) if resolved_m.startswith("gemini-2.5-pro") else int(budget)
+        kwargs["thinking_config"] = thinking_cls(thinking_budget=eff_budget)
     return types.GenerateContentConfig(**kwargs)
 
 
@@ -236,7 +241,7 @@ def _effective_max_retries() -> int:
 
 
 def _backoff_seconds(attempt: int) -> float:
-    return round(0.22 * (2**attempt) + random.uniform(0.02, 0.08), 3)
+    return 0.3 if attempt == 0 else round(0.55 + random.uniform(0.02, 0.08), 3)
 
 
 def _map_gemini_exception(
@@ -260,7 +265,8 @@ def _map_gemini_exception(
         if exc.latency_ms is None and latency is not None:
             exc.latency_ms = latency
         logger.warning(
-            "GEMINI_CALL_FAILED request_id=%s operation=%s model=%s status=%s reason=%s attempt=%s latency_ms=%s detail=%s",
+            "GEMINI_CALL_FAILED ts=%s request_id=%s operation=%s model=%s status=%s reason=%s attempt=%s latency_ms=%s detail=%s",
+            datetime.now(timezone.utc).isoformat(timespec="seconds"),
             exc.request_id,
             operation,
             exc.model,
@@ -516,6 +522,116 @@ async def extract_json_gemini(
     return parsed if isinstance(parsed, dict) else {}
 
 
+async def _stream_single_model_to_queue(
+    *,
+    client: Any,
+    model_name: str,
+    contents: Any,
+    config: Any,
+    eff_timeout: float,
+    max_retries: int,
+    req_id: str,
+    out_q: asyncio.Queue,
+) -> None:
+    """Stream chunks from a single Gemini model with controlled retries into `out_q`."""
+    try:
+        for attempt in range(max_retries + 1):
+            emitted = False
+            t0 = time.perf_counter()
+            try:
+                stream = await asyncio.wait_for(
+                    client.aio.models.generate_content_stream(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=eff_timeout,
+                )
+                aiter = stream.__aiter__()
+                while True:
+                    chunk = await asyncio.wait_for(
+                        aiter.__anext__(),
+                        timeout=eff_timeout,
+                    )
+                    delta = getattr(chunk, "text", None) or ""
+                    if delta:
+                        emitted = True
+                        await out_q.put(("chunk", delta))
+            except StopAsyncIteration:
+                if emitted:
+                    await out_q.put(("done", None))
+                    return
+                empty_err = GeminiServiceError(
+                    "GEMINI_EMPTY_RESPONSE",
+                    "Gemini returned an empty response stream.",
+                    request_id=req_id,
+                    model=model_name,
+                    failure_reason="empty_response",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    retryable=True,
+                )
+                logger.warning(
+                    "GEMINI_CALL_FAILED request_id=%s operation=stream_chat model=%s status=%s reason=empty_response attempt=%s latency_ms=%s detail=empty_stream",
+                    req_id,
+                    model_name,
+                    None,
+                    attempt + 1,
+                    empty_err.latency_ms,
+                )
+                if attempt < max_retries:
+                    await asyncio.sleep(_backoff_seconds(attempt))
+                    continue
+                await out_q.put(("err", empty_err))
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                mapped, retryable = _map_gemini_exception(
+                    exc,
+                    operation="stream_chat",
+                    model=model_name,
+                    attempt=attempt,
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    request_id=req_id,
+                )
+                if not emitted and retryable and attempt < max_retries:
+                    await asyncio.sleep(_backoff_seconds(attempt))
+                    continue
+                if not emitted and retryable:
+                    logger.warning(
+                        "Gemini stream_chat exhausted retries; attempting unary generate_content fallback request_id=%s model=%s",
+                        req_id,
+                        model_name,
+                    )
+                    try:
+                        fallback_res = await asyncio.wait_for(
+                            client.aio.models.generate_content(
+                                model=model_name,
+                                contents=contents,
+                                config=config,
+                            ),
+                            timeout=min(eff_timeout, 8.0),
+                        )
+                        fb_text = (getattr(fallback_res, "text", None) or "").strip()
+                        if fb_text:
+                            await out_q.put(("chunk", fb_text))
+                            await out_q.put(("done", None))
+                            return
+                    except Exception as fb_exc:
+                        _map_gemini_exception(
+                            fb_exc,
+                            operation="stream_unary_fallback",
+                            model=model_name,
+                            attempt=attempt,
+                            elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                            request_id=req_id,
+                        )
+                await out_q.put(("err", mapped))
+                return
+    except asyncio.CancelledError:
+        return
+
+
 async def stream_gemini_chat(
     *,
     system_prompt: str,
@@ -527,8 +643,12 @@ async def stream_gemini_chat(
     model_override: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
     request_id: Optional[str] = None,
+    response_mime_type: Optional[str] = None,
+    parallel_fallback_model: Optional[str] = None,
+    parallel_fallback_seconds: float = 2.0,
+    overall_first_token_timeout_seconds: Optional[float] = None,
 ) -> AsyncIterator[str]:
-    """Stream response text chunks asynchronously from Gemini 2.5 Flash with up to 2 controlled retries."""
+    """Stream chunks from Gemini, launching FALLBACK_GEMINI_MODEL in parallel if no first token arrives in 2s."""
     client = _get_client()
     model_name = model_override or settings.GEMINI_MODEL or "gemini-2.5-flash"
     req_id = request_id or _new_request_id("gem-stream")
@@ -540,95 +660,237 @@ async def stream_gemini_chat(
         temperature=temperature,
         max_tokens=max_tokens,
         model_name=model_name,
+        response_mime_type=response_mime_type,
     )
 
-    for attempt in range(max_retries + 1):
-        emitted = False
-        t0 = time.perf_counter()
-        try:
-            stream = await asyncio.wait_for(
-                client.aio.models.generate_content_stream(
-                    model=model_name,
-                    contents=contents,
-                    config=config,
-                ),
-                timeout=eff_timeout,
-            )
-            aiter = stream.__aiter__()
-            while True:
-                chunk = await asyncio.wait_for(
-                    aiter.__anext__(),
-                    timeout=eff_timeout,
+    fb_model = (
+        parallel_fallback_model
+        if parallel_fallback_model is not None
+        else (getattr(settings, "FALLBACK_GEMINI_MODEL", None) or "")
+    ).strip()
+    can_parallel = bool(fb_model and fb_model != model_name and float(parallel_fallback_seconds or 0.0) > 0.0)
+    total_deadline_s = (
+        float(overall_first_token_timeout_seconds)
+        if overall_first_token_timeout_seconds is not None and float(overall_first_token_timeout_seconds) > 0.0
+        else None
+    )
+
+    q_primary: asyncio.Queue = asyncio.Queue()
+    t_primary = asyncio.create_task(
+        _stream_single_model_to_queue(
+            client=client,
+            model_name=model_name,
+            contents=contents,
+            config=config,
+            eff_timeout=eff_timeout,
+            max_retries=max_retries,
+            req_id=req_id,
+            out_q=q_primary,
+        )
+    )
+    t_fb: Optional[asyncio.Task] = None
+    t_race_start = time.perf_counter()
+
+    def _remaining_total_s() -> Optional[float]:
+        if total_deadline_s is None:
+            return None
+        return total_deadline_s - (time.perf_counter() - t_race_start)
+
+    try:
+        # Wait up to 2.0s for primary model's first item before spawning parallel fallback
+        first_kind = None
+        first_payload: Any = None
+        primary_timed_out = False
+
+        if can_parallel:
+            wait_cap = float(parallel_fallback_seconds)
+            rem = _remaining_total_s()
+            if rem is not None:
+                wait_cap = min(wait_cap, max(0.05, rem))
+            try:
+                first_kind, first_payload = await asyncio.wait_for(
+                    q_primary.get(),
+                    timeout=wait_cap,
                 )
-                delta = getattr(chunk, "text", None) or ""
-                if delta:
-                    emitted = True
-                    yield delta
-        except StopAsyncIteration:
-            if emitted:
+            except asyncio.TimeoutError:
+                primary_timed_out = True
+        else:
+            rem = _remaining_total_s()
+            if rem is not None:
+                try:
+                    first_kind, first_payload = await asyncio.wait_for(
+                        q_primary.get(),
+                        timeout=max(0.05, rem),
+                    )
+                except asyncio.TimeoutError as dl_exc:
+                    raise GeminiServiceError(
+                        "GEMINI_TIMEOUT",
+                        f"Gemini did not produce a first token within {total_deadline_s:.1f}s.",
+                        status_code=504,
+                        request_id=req_id,
+                        model=model_name,
+                        failure_reason="first_token_deadline",
+                        latency_ms=(time.perf_counter() - t_race_start) * 1000.0,
+                        retryable=True,
+                    ) from dl_exc
+            else:
+                first_kind, first_payload = await q_primary.get()
+
+        if not primary_timed_out:
+            if first_kind == "chunk":
+                yield str(first_payload)
+                while True:
+                    kind, payload = await q_primary.get()
+                    if kind == "chunk":
+                        yield str(payload)
+                    elif kind == "done":
+                        return
+                    elif kind == "err":
+                        raise payload
+            elif first_kind == "done":
                 return
-            empty_err = GeminiServiceError(
-                "GEMINI_EMPTY_RESPONSE",
-                "Gemini returned an empty response stream.",
-                request_id=req_id,
-                model=model_name,
-                failure_reason="empty_response",
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
-                retryable=True,
+            elif first_kind == "err":
+                raise first_payload
+
+        # No first token within 2.0s -> launch FALLBACK_GEMINI_MODEL in parallel and race both
+        q_fb: asyncio.Queue = asyncio.Queue()
+        fb_config = _build_generate_config(
+            system_prompt=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            model_name=fb_model,
+            response_mime_type=response_mime_type,
+        )
+        logger.warning(
+            "GEMINI_PARALLEL_FALLBACK_START request_id=%s primary=%s fallback=%s after_ms=%.1f",
+            req_id,
+            model_name,
+            fb_model,
+            (time.perf_counter() - t_race_start) * 1000.0,
+        )
+        t_fb = asyncio.create_task(
+            _stream_single_model_to_queue(
+                client=client,
+                model_name=fb_model,
+                contents=contents,
+                config=fb_config,
+                eff_timeout=eff_timeout,
+                max_retries=max_retries,
+                req_id=f"{req_id}-fb",
+                out_q=q_fb,
             )
-            logger.warning(
-                "GEMINI_CALL_FAILED request_id=%s operation=stream_chat model=%s status=%s reason=empty_response attempt=%s latency_ms=%s detail=empty_stream",
-                req_id,
-                model_name,
-                None,
-                attempt + 1,
-                empty_err.latency_ms,
-            )
-            if attempt < max_retries:
-                await asyncio.sleep(_backoff_seconds(attempt))
-                continue
-            raise empty_err
-        except Exception as exc:
-            mapped, retryable = _map_gemini_exception(
-                exc,
-                operation="stream_chat",
-                model=model_name,
-                attempt=attempt,
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-                request_id=req_id,
-            )
-            if not emitted and retryable and attempt < max_retries:
-                await asyncio.sleep(_backoff_seconds(attempt))
-                continue
-            if not emitted and retryable:
+        )
+
+        active: Dict[str, Tuple[asyncio.Queue, asyncio.Task, Optional[asyncio.Task]]] = {
+            "primary": (q_primary, t_primary, asyncio.create_task(q_primary.get())),
+            "fallback": (q_fb, t_fb, asyncio.create_task(q_fb.get())),
+        }
+        winner_name: Optional[str] = None
+        last_err: Optional[Exception] = None
+
+        while active and winner_name is None:
+            rem = _remaining_total_s()
+            if rem is not None and rem <= 0.0:
                 logger.warning(
-                    "Gemini stream_chat exhausted retries; attempting unary generate_content fallback request_id=%s model=%s",
+                    "GEMINI_FIRST_TOKEN_DEADLINE request_id=%s primary=%s fallback=%s elapsed_ms=%.1f",
                     req_id,
                     model_name,
+                    fb_model,
+                    (time.perf_counter() - t_race_start) * 1000.0,
                 )
+                last_err = GeminiServiceError(
+                    "GEMINI_TIMEOUT",
+                    f"Gemini primary and fallback did not respond within {total_deadline_s:.1f}s.",
+                    status_code=504,
+                    request_id=req_id,
+                    model=model_name,
+                    failure_reason="first_token_deadline",
+                    latency_ms=(time.perf_counter() - t_race_start) * 1000.0,
+                    retryable=True,
+                )
+                break
+            pending_gets = [entry[2] for entry in active.values() if entry[2] is not None]
+            if not pending_gets:
+                break
+            done_gets, _ = await asyncio.wait(
+                pending_gets,
+                timeout=rem if rem is not None else None,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done_gets:
+                logger.warning(
+                    "GEMINI_FIRST_TOKEN_DEADLINE request_id=%s primary=%s fallback=%s elapsed_ms=%.1f",
+                    req_id,
+                    model_name,
+                    fb_model,
+                    (time.perf_counter() - t_race_start) * 1000.0,
+                )
+                last_err = GeminiServiceError(
+                    "GEMINI_TIMEOUT",
+                    f"Gemini primary and fallback did not respond within {total_deadline_s:.1f}s.",
+                    status_code=504,
+                    request_id=req_id,
+                    model=model_name,
+                    failure_reason="first_token_deadline",
+                    latency_ms=(time.perf_counter() - t_race_start) * 1000.0,
+                    retryable=True,
+                )
+                break
+            for label in list(active.keys()):
+                q_obj, prod_t, get_t = active[label]
+                if get_t not in done_gets:
+                    continue
+                kind, payload = get_t.result()
+                if kind == "chunk":
+                    winner_name = label
+                    active[label] = (q_obj, prod_t, None)
+                    first_payload = payload
+                    break
+                if kind == "err":
+                    last_err = payload
+                active.pop(label, None)
+                if not prod_t.done():
+                    prod_t.cancel()
+
+        # Cancel any pending get tasks for non-winning branch
+        for label, (_q, prod_t, get_t) in list(active.items()):
+            if label != winner_name:
+                if get_t is not None and not get_t.done():
+                    get_t.cancel()
+                if prod_t is not None and not prod_t.done():
+                    prod_t.cancel()
+
+        if winner_name is None:
+            if last_err is not None:
+                raise last_err
+            return
+
+        win_model = model_name if winner_name == "primary" else fb_model
+        logger.info(
+            "GEMINI_PARALLEL_FALLBACK_RESULT request_id=%s winner=%s model=%s first_token_ms=%.1f",
+            req_id,
+            winner_name,
+            win_model,
+            (time.perf_counter() - t_race_start) * 1000.0,
+        )
+        yield str(first_payload)
+        win_q = q_primary if winner_name == "primary" else q_fb
+        while True:
+            kind, payload = await win_q.get()
+            if kind == "chunk":
+                yield str(payload)
+            elif kind == "done":
+                return
+            elif kind == "err":
+                raise payload
+    finally:
+        for task_ref in (t_primary, t_fb):
+            if task_ref is not None and not task_ref.done():
+                task_ref.cancel()
                 try:
-                    fallback_res = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model_name,
-                            contents=contents,
-                            config=config,
-                        ),
-                        timeout=min(eff_timeout, 8.0),
-                    )
-                    fb_text = (getattr(fallback_res, "text", None) or "").strip()
-                    if fb_text:
-                        yield fb_text
-                        return
-                except Exception as fb_exc:
-                    _map_gemini_exception(
-                        fb_exc,
-                        operation="stream_unary_fallback",
-                        model=model_name,
-                        attempt=attempt,
-                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-                        request_id=req_id,
-                    )
-            raise mapped from exc
+                    await task_ref
+                except (asyncio.CancelledError, Exception):
+                    pass
 
 
 async def embed_texts_gemini(

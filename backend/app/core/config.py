@@ -55,18 +55,18 @@ class Settings(BaseSettings):
     DEFAULT_ADMIN_NAME: str = "MyShopzzy Admin"
 
     # Modernized Voice & AI Stack: Sarvam AI (STT/TTS) + Google Gemini (LLM/Embeddings) + Qdrant
-    AGENT_NAME: str = "Pooja"
+    AGENT_NAME: str = "Kavitha"
     SARVAM_API_KEY: Optional[str] = None
     SARVAM_BASE_URL: str = "https://api.sarvam.ai"
     SARVAM_STT_MODEL: str = "saaras:v4"
     SARVAM_STT_MODE: str = "codemix"
     SARVAM_TTS_MODEL: str = "bulbul:v4-flash"
     SARVAM_TTS_SPEAKER_EN: str = "ishita_enhi_customer"
-    SARVAM_TTS_SPEAKER_TE: str = "pooja_te_conversation"
+    SARVAM_TTS_SPEAKER_TE: str = "kavitha_te_conversation"
     SARVAM_TTS_SPEAKER_HI: str = "kavya_hi_conversational"
     SARVAM_TTS_PACE: float = 1.0
     TELEPHONY_TTS_SPEAKER_EN: str = "ishita_enhi_customer"
-    TELEPHONY_TTS_SPEAKER_TE: str = "pooja_te_conversation"
+    TELEPHONY_TTS_SPEAKER_TE: str = "kavitha_te_conversation"
     TELEPHONY_TTS_SPEAKER_HI: str = "kavya_hi_conversational"
     TELEPHONY_TTS_PACE: float = 1.0
     TELEPHONY_TTS_TEMPERATURE: float = 0.75
@@ -74,6 +74,17 @@ class Settings(BaseSettings):
     TELEPHONY_USE_CLONED_VOICE: bool = False
     ENABLE_VOICE_BACKCHANNELS: bool = True
     VOICE_BACKCHANNEL_MIN_SPEECH_MS: int = 4000
+    VOICE_BARGE_DEBUG: bool = False
+    AMBIENCE_ENABLED: bool = True
+    AMBIENCE_VOLUME_DB: float = -20.0
+    CARTESIA_API_KEY: Optional[str] = None
+    CARTESIA_MODEL: str = "sonic-3.6"
+    CARTESIA_VOICE_ID: str = "f786b574-daa5-4673-aa0c-cbe3e8534c02"
+    CARTESIA_LANGUAGE: str = "te"
+    CARTESIA_SPEED: float = 0.8
+    CARTESIA_API_VERSION: str = "2025-04-16"
+    CARTESIA_STALL_TIMEOUT_SECONDS: float = 1.5
+    CARTESIA_TIMEOUT_SECONDS: float = 12.0
     SARVAM_TIMEOUT_SECONDS: float = 20.0
     SARVAM_MAX_AUDIO_BYTES: int = 10 * 1024 * 1024
     SARVAM_MAX_DURATION_SECONDS: float = 60.0
@@ -81,6 +92,7 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-2.5-flash"
+    FALLBACK_GEMINI_MODEL: str = "gemini-3.1-flash-lite"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
     GEMINI_EMBEDDING_DIMENSIONS: int = 1536
     GEMINI_TIMEOUT_SECONDS: float = 25.0

@@ -1005,7 +1005,8 @@ def test_20_english_latin_complete_questions_plain_jargon_and_veg_regression(sce
             _print_transcript(f"TEST 20: Vegetable Regression (start_stage={start_stage})", "", [t_reg])
             _assert_all_fail_rules([t_reg])
             assert "daily" in t_reg["reply"] and "డైలీ" not in t_reg["reply"]
-            assert "మీకు ఇప్పటికే ఏమైనా website ఉందా sir?" in t_reg["reply"]
+            assert "మీకు ఇప్పటికే ఏమైనా website ఉందా" in t_reg["reply"]
+            assert len(re.findall(r"\bsir\b", t_reg["reply"], re.IGNORECASE)) <= 1
             assert t_reg["reply"].count("vegetables shop") == 1
 
     asyncio.run(_run())
@@ -1050,7 +1051,8 @@ def test_21_stt_hallucination_guard_answer_fit_confused_and_clathing_price(scena
         t_hal = await _run_turn(scenario_env, query=h_text, history=[], call_memory=m_hal)
         assert t_hal["stage_label"] == "STT_LOW_CONFIDENCE_REPEAT"
         assert m_hal["customer_profile"].get("business_type") is None
-        assert "Sorry sir, సరిగ్గా వినపడలేదు. మీరు ఏ business చేస్తున్నారు sir?" in t_hal["reply"]
+        assert "Sorry, సరిగ్గా వినపడలేదు. మీరు ఏ business చేస్తున్నారు sir?" in t_hal["reply"]
+        assert len(re.findall(r"\bsir\b", t_hal["reply"], re.IGNORECASE)) <= 1
 
         # 4: Answer must fit the question -> off-topic non-answer re-asks in DIFFERENT words without changing topic
         m_fit = _new_call_memory()
@@ -1124,14 +1126,14 @@ def test_22_history_matches_tts_and_ui_transcript_exact(scenario_env, monkeypatc
     async def fake_ws_stream(seg_iter, **kwargs):
         async for seg in seg_iter:
             ws_sent_to_tts.append(seg)
-            yield (b"\x01\x00" * 12000, "audio/wav", "pooja_te_conversation")
+            yield (b"\x01\x00" * 12000, "audio/wav", "kavitha_te_conversation")
 
     async def fake_synth_rest(text, **kwargs):
         ws_sent_to_tts.append(text)
         return SimpleNamespace(
             provider="sarvam",
             media_type="audio/wav",
-            voice_id="pooja_te_conversation",
+            voice_id="kavitha_te_conversation",
             sample_rate=22050,
             latency_ms=12.0,
             audio_bytes=b"RIFF" + b"\x00" * 200,
@@ -1189,7 +1191,7 @@ def test_22_history_matches_tts_and_ui_transcript_exact(scenario_env, monkeypatc
             detected_code="te-IN",
             fallback_language="Telugu",
             active_tts_provider="sarvam",
-            active_voice_id="pooja_te_conversation",
+            active_voice_id="kavitha_te_conversation",
             utterance_id="utt-sync-1",
             turn_seq=2,
             turn_started_at=_time.perf_counter(),
@@ -1513,7 +1515,7 @@ def test_28_live_stt_no_hints_raw_logging_and_hallucination_guard(scenario_env, 
         mem["last_stt_duration_seconds"] = 1.9
         t_blocked = await _run_turn(scenario_env, query=halluc_line, history=[], call_memory=mem)
         assert t_blocked["stage_label"] == "STT_LOW_CONFIDENCE_REPEAT"
-        assert t_blocked["reply"] == "Sorry sir, సరిగ్గా వినపడలేదు. మీరు ఏ business చేస్తున్నారు sir?"
+        assert t_blocked["reply"] == "Sorry, సరిగ్గా వినపడలేదు. మీరు ఏ business చేస్తున్నారు sir?"
         assert mem["customer_profile"].get("business_type") is None
 
     asyncio.run(_run())
@@ -1701,14 +1703,12 @@ def test_31_part3_human_tone_and_part4_offline_whatsapp_bug(scenario_env, monkey
             response_mode="short",
             call_memory=mem_tone,
         )
+        assert "SPEAKING STYLE (HYDERABAD TENGLISH FOR SARVAM BULBUL TTS)" in prompt_cooldown
         assert "AT MOST once every 2-3 turns" in prompt_cooldown
         assert "STRICTLY DO NOT say 'sir', 'madam', or 'అండి' in this turn" in prompt_cooldown
-        assert "అయ్యో, అది చాలా కష్టమే కదా!" in prompt_cooldown
-        assert "Wow, super!" in prompt_cooldown
-        assert "కదా!" in prompt_cooldown
-        assert "చాలా సంతోషం!" in prompt_cooldown
-        assert "మీలాంటి shops కి ఇది చాలా use అవుతుంది" in prompt_cooldown
-        assert "నేను personally help చేస్తా." in prompt_cooldown
+        assert "EXAMPLES:" in prompt_cooldown
+        assert "RULES:" in prompt_cooldown
+        assert "ZERO Hindi words" in prompt_cooldown
         assert "HONEST AI IDENTITY RULE" in prompt_cooldown
 
         # After 3 turns gap, name & honorific are invited again naturally
@@ -1737,7 +1737,7 @@ def test_31_part3_human_tone_and_part4_offline_whatsapp_bug(scenario_env, monkey
         hist_rt: List[Dict[str, str]] = []
         r1 = await _run_turn(scenario_env, query="రోజూ messages చాలా వస్తున్నాయి", history=hist_rt, call_memory=mem_rt)
         assert len(re.findall(r"\bsir\b", r1["reply"], re.IGNORECASE)) <= 1
-        assert "అయ్యో, అది చాలా కష్టమే కదా" in " ".join(mem_rt.get("used_reactions") or [])
+        assert "అయ్యో" in " ".join(mem_rt.get("used_reactions") or [])
 
         # Turn right after honorific turn strips "sir" on cooldown & avoids reusing the same reaction
         async def _repeat_rx_llm(**kwargs):
@@ -1756,33 +1756,35 @@ def test_31_part3_human_tone_and_part4_offline_whatsapp_bug(scenario_env, monkey
 
 
 def test_32_part2_pooja_voice_config_and_cached_audio_regeneration(monkeypatch: pytest.MonkeyPatch):
-    """Verify Part 2: AGENT_NAME='Pooja', pooja_te_conversation (pace=1.0, temp=0.75), female EN/HI defaults, UI labels, zero male Hindi verbs, and cache regeneration."""
+    """Verify Kavitha voice config (kavitha_te_conversation, pace=1.0, temp=0.75), Telugu+English only UI/pools (Hindi disabled), and cache regeneration."""
     import base64
     from types import SimpleNamespace
     from app.core.config import settings
     from app.services import sarvam_tts_service as tts_mod
+    from app.services import sarvam_stt_service as stt_mod
 
-    assert settings.AGENT_NAME == "Pooja"
-    assert settings.SARVAM_TTS_SPEAKER_TE == "pooja_te_conversation"
-    assert settings.TELEPHONY_TTS_SPEAKER_TE == "pooja_te_conversation"
+    assert settings.AGENT_NAME == "Kavitha"
+    assert settings.SARVAM_TTS_SPEAKER_TE == "kavitha_te_conversation"
+    assert settings.TELEPHONY_TTS_SPEAKER_TE == "kavitha_te_conversation"
     assert settings.SARVAM_TTS_PACE == 1.0
     assert settings.TELEPHONY_TTS_PACE == 1.0
     assert settings.TELEPHONY_TTS_TEMPERATURE == 0.75
     assert settings.SARVAM_TTS_SPEAKER_EN == "ishita_enhi_customer"
-    assert settings.SARVAM_TTS_SPEAKER_HI == "kavya_hi_conversational"
 
     cfg_te = tts_mod.get_unified_voice_config(language="Telugu")
-    assert cfg_te.speaker == "pooja_te_conversation"
+    assert cfg_te.speaker == "kavitha_te_conversation"
     assert cfg_te.pace == 1.0
     assert cfg_te.temperature == 0.75
 
-    # Greeting & system prompt use AGENT_NAME ('Pooja') and zero male Hindi verbs
+    # Hindi voice/STT paths disabled -> Hindi routes to simple English (no hi-IN)
+    assert stt_mod._resolve_stt_language_code("Hindi", "codemix") != "hi-IN"
+    assert tts_mod.SARVAM_TTS_LANGUAGE_CODES["Hindi"] == "en-IN"
+    assert orch_mod.resolve_effective_language("Auto", text_sample="मुझे website चाहिए") == "English"
+
     greet_te = orch_mod.build_initial_greeting(language="Telugu")
-    greet_hi = orch_mod.build_initial_greeting(language="Hindi")
     greet_en = orch_mod.build_initial_greeting(language="English")
-    assert "Pooja" in greet_te and "Tarun" not in greet_te
-    assert "Pooja" in greet_hi and "बोल रही हूँ" in greet_hi and "बोल रहा हूँ" not in greet_hi
-    assert "Pooja" in greet_en and "Tarun" not in greet_en
+    assert "Kavitha" in greet_te and "Tarun" not in greet_te
+    assert "Kavitha" in greet_en and "Tarun" not in greet_en
 
     sys_p = orch_mod._build_call_agent_system_prompt(
         route="company_specific",
@@ -1793,18 +1795,18 @@ def test_32_part2_pooja_voice_config_and_cached_audio_regeneration(monkeypatch: 
         identity_verified=False,
         honorific="sir",
     )
-    assert "You are Pooja" in sys_p and "Tarun" not in sys_p
+    assert "You are Kavitha" in sys_p and "Tarun" not in sys_p
+    assert "ZERO Hindi words" in sys_p and "RULES:" in sys_p
 
-    # UI visualizer & voice hook default to pooja_te_conversation and Pooja label
     viz_text = (Path(__file__).resolve().parents[2] / "src" / "components" / "VoiceVisualizer.jsx").read_text(encoding="utf-8")
     hook_text = (Path(__file__).resolve().parents[2] / "src" / "hooks" / "useVoiceAssistant.js").read_text(encoding="utf-8")
-    assert "pooja_te_conversation: 'Pooja · Female Telugu'" in viz_text
-    assert "Pooja · MyShopzzy AI" in viz_text
-    assert "Telugu: 'pooja_te_conversation'" in hook_text
+    assert "kavitha_te_conversation: 'Kavitha · Female Telugu'" in viz_text
+    assert "Kavitha · MyShopzzy AI" in viz_text
+    assert "Telugu: 'kavitha_te_conversation'" in hook_text
     assert "English: 'ishita_enhi_customer'" in hook_text
-    assert "Hindi: 'kavya_hi_conversational'" in hook_text
+    assert "CALL_LANGUAGES = ['English', 'Telugu']" in hook_text
 
-    # Cache clearing & regeneration uses pooja_te_conversation, pace=1.0, temp=0.75
+    # Cache clearing & regeneration uses kavitha_te_conversation, pace=1.0, temp=0.75 with zero Hindi clips
     tts_mod.clear_pregenerated_greeting_cache()
     captured_calls: List[Dict[str, Any]] = []
 
@@ -1827,7 +1829,7 @@ def test_32_part2_pooja_voice_config_and_cached_audio_regeneration(monkeypatch: 
             language="Telugu",
             voice_id=settings.SARVAM_TTS_SPEAKER_TE,
         )
-        assert chunks and cfg.speaker == "pooja_te_conversation"
+        assert chunks and cfg.speaker == "kavitha_te_conversation"
         for rx_txt in tts_mod.get_reaction_pool_texts(language="Telugu"):
             await tts_mod._synth_wav_chunks_cached(rx_txt, validated="Telugu", cfg=cfg, use_ws_stream=False)
         for fl_txt in tts_mod.get_filler_pool_texts(language="Telugu"):
@@ -1835,6 +1837,1786 @@ def test_32_part2_pooja_voice_config_and_cached_audio_regeneration(monkeypatch: 
 
     asyncio.run(_warm_check())
     assert captured_calls
-    assert all(c["speaker"] == "pooja_te_conversation" for c in captured_calls)
+    assert all(c["speaker"] == "kavitha_te_conversation" for c in captured_calls)
     assert all(c["pace"] == 1.0 and c["temperature"] == 0.75 for c in captured_calls)
     tts_mod.clear_pregenerated_greeting_cache()
+
+
+def test_33_part1_lokesh_live_call_regressions(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Part 1 regression tests using exact live call failure lines: Ma'am gender, లేదమ్మా website/pitch/orders no-repeat, no WhatsApp ordering, fragments ఆ/మరో & empty interrupted, step_day keeps 5 PM, no double reaction."""
+    from types import SimpleNamespace
+    from app.api.routes import voice_ws as ws_mod
+
+    # 1. Customer addressing agent as Ma'am / Madam must NEVER make caller 'madam'
+    lokesh_cust = SimpleNamespace(name="Lokesh", gender=None, additional_notes=None, enquiry_category="Retail", business_requirements=None, previous_summary=None)
+    assert orch_mod.resolve_customer_honorific(customer=lokesh_cust, customer_name="Lokesh", query="Yes Ma'am, Madam మీరు చెప్పండి") == "sir"
+    female_cust = SimpleNamespace(name="Sita", gender="female", additional_notes=None, enquiry_category="Retail", business_requirements=None, previous_summary=None)
+    assert orch_mod.resolve_customer_honorific(customer=female_cust, customer_name="Sita", query="Hello") == "madam"
+
+    # 2. Telugu negatives 'website ఏమీ లేదమ్మా' + last-3-turn website guard + no repeated pitch
+    p_upd = orch_mod._quick_extract_profile_updates("website ఏమీ లేదమ్మా", {"business_type": "Clothing & Apparel"}, awaiting_website=True)
+    assert p_upd.get("has_website") == "no"
+    assert orch_mod._recent_customer_answered_website([{"role": "customer", "content": "website ఏమీ లేదమ్మా"}]) == "no"
+
+    mem = _new_call_memory()
+    mem["no_website_pitched"] = True
+    mem["customer_profile"] = {"business_type": "Clothing & Apparel", "has_website": "no", "sales_channels": ["WhatsApp"]}
+    filtered_rep = orch_mod._filter_duplicate_or_invalid_reply_sentence(
+        "మీకు ఇప్పటికే ఏమైనా website ఉందా sir?",
+        profile=mem["customer_profile"],
+        call_memory=mem,
+        call_state=mem["call_state"],
+        history=[{"role": "customer", "content": "website ఏమీ లేదమ్మా"}],
+        clean_query="WhatsApp-లో తీసుకుంటున్నాం",
+        hon="sir",
+    )
+    assert filtered_rep is None
+    filtered_pitch = orch_mod._filter_duplicate_or_invalid_reply_sentence(
+        "MyShopzzy లో మీ clothing shop కి website కొన్ని నిమిషాల్లోనే ready అవుతుంది.",
+        profile=mem["customer_profile"],
+        call_memory=mem,
+        call_state=mem["call_state"],
+        history=[],
+        clean_query="WhatsApp-లో తీసుకుంటున్నాం",
+        hon="sir",
+    )
+    assert filtered_pitch is None
+    filtered_ch = orch_mod._filter_duplicate_or_invalid_reply_sentence(
+        "మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు sir?",
+        profile=mem["customer_profile"],
+        call_memory=mem,
+        call_state=mem["call_state"],
+        history=[{"role": "customer", "content": "WhatsApp-లో తీసుకుంటున్నాం"}],
+        clean_query="ఆ",
+        hon="sir",
+    )
+    assert filtered_ch is None
+
+    # 3. No invented 'WhatsApp ordering' / 'digital billing', and locked honorific never mixes sir + madam
+    scrubbed = orch_mod._sanitize_voice_text_rules(
+        "MyShopzzy లో WhatsApp ordering ఇంకా digital billing ఉంది madam.",
+        honorific="sir",
+        language="Telugu",
+    )
+    assert "whatsapp ordering" not in scrubbed.lower()
+    assert "digital billing" not in scrubbed.lower()
+    assert "madam" not in scrubbed.lower()
+
+    # 4. 1-word unclear fragments 'ఆ.' / 'మరో.' detected + empty [interrupted] omitted from session memory
+    assert orch_mod.is_unclear_single_word_fragment("ఆ.") is True
+    assert orch_mod.is_unclear_single_word_fragment("మరో.") is True
+    assert orch_mod.is_unclear_single_word_fragment("హా చెప్పండి") is False
+    conv_id = uuid.uuid4()
+    ws_mod.session_memory.clear(str(conv_id))
+    ws_mod.session_memory.append_turn(str(conv_id), role="customer", content="Hello")
+    ws_mod.session_memory.append_turn(str(conv_id), role="ai", content="అవును sir.")
+    ws_mod._update_interrupted_history_sync(conversation_id=conv_id, ai_msg_id=None, played_text="")
+    mem_turns = ws_mod.session_memory.get_history(str(conv_id))
+    assert not any("[interrupted]" in str(t.get("content") or "") for t in mem_turns)
+
+    # 5. '5 o'clock-కి చేయండి' followed by unclear 'మరో.' remembers 5 PM and re-asks ONLY the missing day
+    mem_b = _new_call_memory()
+    mem_b["stage"] = 7
+    mem_b["demo_state"] = "step_day"
+    mem_b["call_state"]["demo_status"] = "accepted"
+    r_time = orch_mod.advance_demo_booking_machine(
+        query="5 o'clock-కి చేయండి",
+        call_memory=mem_b,
+        language="Telugu",
+        honorific="sir",
+        route="human_transfer",
+    )
+    assert mem_b["demo_booking"]["time_24h"] == "17:00"
+    assert r_time and "ఏ రోజు" in r_time["reply"]
+    mem_b["used_sentences"].append("సరే sir, సాయంత్రం ఐదు గంటలకు నోట్ చేసుకున్నాను. ఏ రోజు call చేయమంటారు?")
+    r_unclear = orch_mod.advance_demo_booking_machine(
+        query="మరో.",
+        call_memory=mem_b,
+        language="Telugu",
+        honorific="sir",
+        route="discovery_reply",
+    )
+    assert r_unclear is not None
+    assert mem_b["demo_booking"]["time_24h"] == "17:00"
+    assert "ఏ రోజు" in r_unclear["reply"] and "ఏ time అన్నారు" not in r_unclear["reply"]
+
+    # 6. Double-reaction prevention + Hindi/ellipsis cleanup + single-call JSON validation helper
+    assert orch_mod.strip_leading_reaction("హా sir. ఓహ్, clothes business ఆ!") == "ఓహ్, clothes business ఆ!"
+    s_clean = orch_mod._sanitize_voice_text_rules("అచ్ఛా, అంటే… మీరు… Instagram లో ఉన్నారా ji? <break time='200ms'/>", honorific="sir", language="Telugu")
+    assert "అచ్ఛా" not in s_clean and "<break" not in s_clean and s_clean.count("…") <= 1
+
+    async def _run_unified_check():
+        mem_u = _new_call_memory()
+        prof_u = orch_mod.get_or_init_customer_profile(mem_u)
+        facts_res = orch_mod._validate_and_apply_turn_extracted_facts(
+            {"business_type": "Clothing Shop", "has_website": "no", "sales_channels": ["WhatsApp"], "has_physical_shop": True},
+            prof_u,
+            mem_u,
+            clean_query="website ఏమీ లేదమ్మా",
+        )
+        assert facts_res["has_website"] == "no"
+        assert prof_u["business_type"] == "Clothing Shop"
+        assert "WhatsApp" in prof_u["sales_channels"]
+
+    asyncio.run(_run_unified_check())
+
+
+def test_34_part2_live_transcript_regression_suite(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Part 2 live regression suite on the 3 most recent real transcripts (30s/LLM call, 3m/test)."""
+    if not IS_LIVE_LLM:
+        pytest.skip("Set LIVE_LLM_TESTS=1 to run the full live-LLM transcript regression suite")
+    monkeypatch.setattr(orch_mod.settings, "GEMINI_TIMEOUT_SECONDS", 30.0)
+
+    transcript_scenarios = [
+        (
+            "Scenario A: Vegetable + Offline Shop + Features + Demo Booking",
+            [
+                "హా చెప్పండి",
+                "మేము vegetable business చేస్తున్నామండి",
+                "website ఏమీ లేదమ్మా",
+                "Orders WhatsApp through తీసుకుంటున్నామండి. Shop కూడా ఉంది.",
+                "రోజుకి యాభై orders వస్తాయి",
+                "features ఏంటి?",
+                "సరే arrange చేయండి",
+                "రేపు 5 o'clock-కి చేయండి",
+                "Lokesh",
+            ],
+        ),
+        (
+            "Scenario B: Lokesh Clothing Live Call (Ma'am gender trap + WhatsApp + Price + Booking)",
+            [
+                "హా అవునండి ma'am, చెప్పండి",
+                "మాది clothing business అండి madam",
+                "website ఏమీ లేదమ్మా",
+                "WhatsApp లో orders తీసుకుంటున్నాం. Offline shop కూడా ఉంది.",
+                "Price ఎంత sir?",
+                "సరే arrange చేయండి",
+                "రేపు సాయంత్రం 3:30 కి చేయండి",
+                "Lokesh",
+            ],
+        ),
+        (
+            "Scenario C: Busy -> Mixed Signal -> Plan Difference -> Hindi input -> English reply",
+            [
+                "ఆ free-యే వద్దు sir, చెప్పండి.",
+                "మాది. Clothes business అండి.",
+                "లేదండి website లేదు, Instagram లో sell చేస్తాం.",
+                "Pro ఇంకా Advance difference ఏంటి?",
+                "मुझे थोड़ा doubt है, price ज्यादा लग रहा है।",
+                "Okay, what about customers finding orders from my Instagram?",
+            ],
+        ),
+    ]
+
+    all_latencies: List[float] = []
+    passed_scenarios = 0
+    scenario_results: List[str] = []
+    sample_replies: List[Dict[str, Any]] = []
+
+    async def _run_all():
+        nonlocal passed_scenarios
+        for title, cust_lines in transcript_scenarios:
+            mem = _new_call_memory()
+            opening = orch_mod.build_initial_greeting(language="Telugu")
+            orch_mod.record_call_phrases(opening, mem)
+            mem["stage"] = 1
+            hist = [{"role": "assistant", "content": opening}]
+            turns: List[Dict[str, Any]] = []
+            seen_questions: set[str] = set()
+            seen_pitch = False
+            saw_sir = False
+            saw_madam = False
+            try:
+                had_website_known = False
+                had_channels_known = False
+                had_phys_explained = False
+                had_insta_explained = False
+                sales_moment_logs: List[str] = []
+                for msg in cust_lines:
+                    prev_p = dict(mem.get("customer_profile") or {})
+                    prev_hw = str(prev_p.get("has_website") or "").lower()
+                    t_res = await asyncio.wait_for(
+                        _run_turn(scenario_env, query=msg, history=hist, call_memory=mem),
+                        timeout=30.0,
+                    )
+                    turns.append(t_res)
+                    all_latencies.append(float(t_res["latency_ms"]))
+                    rep = t_res["reply"]
+                    low_r = rep.lower()
+                    assert rep.strip(), f"FAIL [empty turn] in {title} on {msg!r}"
+                    assert "whatsapp ordering" not in low_r, f"FAIL [invented WhatsApp ordering] {rep}"
+                    assert "digital billing" not in low_r, f"FAIL [invented digital billing] {rep}"
+                    assert not re.search(r"[\u0900-\u097F]|అచ్ఛా|\bachch?a\b|\bhaan\b", rep, re.I), f"FAIL [Hindi word/script] {rep}"
+                    if re.search(r"[\u0900-\u097F]", msg):
+                        assert not re.search(r"[\u0C00-\u0C7F]", rep), f"FAIL [Hindi input got Telugu reply] {title} {msg!r}: {rep}"
+                        assert t_res.get("language") == "English", f"FAIL [Hindi input language!=English] {t_res}"
+                        assert not re.search(r"understand your concern|(?:i'd|i would)\s+be\s+happy\s+to", low_r), f"FAIL [call-centre cliché] {rep}"
+                        en_sents = [s for s in re.split(r"(?<=[.!?।])\s+", rep.strip()) if s.strip()]
+                        assert len(en_sents) <= 2, f"FAIL [English turn >2 sentences ({len(en_sents)})] {rep}"
+                    if "price ज्यादा" in msg.lower():
+                        # Deferred Instagram moment must NOT attach to an unrelated price objection
+                        assert "instagram" not in low_r, f"FAIL [Deferred Instagram attached to price objection] {rep}"
+                    if had_website_known:
+                        assert not orch_mod._sentence_asks_website(rep), f"FAIL [re-asked website after known] {title}: {rep}"
+                    if had_channels_known:
+                        assert not orch_mod._sentence_asks_orders_channel(rep), f"FAIL [re-asked orders channel after known] {title}: {rep}"
+                    prof_after = (t_res.get("customer_profile") or {})
+                    cur_hw = str(prof_after.get("has_website") or "").lower()
+                    fired_no_web_here = False
+                    if prev_hw != "no" and cur_hw == "no":
+                        fired_no_web_here = True
+                        assert any(k in low_r for k in ("నిమిషాల్లో", "minutes", "త్వరగా", "ready", "వెంటనే", "రెడీ")), f"FAIL [no-website turn missed instant-website pitch] {title} {msg!r}: {rep}"
+                        assert any(k in low_r for k in ("bank", "నేరుగా", "account", "అకౌంట్")) and any(k in low_r for k in ("commission", "కమిషన్", "వస్తుంది")), f"FAIL [no-website turn missed bank/no-commission] {title} {msg!r}: {rep}"
+                        assert "?" in rep, f"FAIL [no-website turn missed follow-up question] {title} {msg!r}: {rep}"
+                        rep_sents = [s for s in re.split(r"(?<=[.!?।])\s+", rep.strip()) if s.strip()]
+                        assert len(rep_sents) <= 3, f"FAIL [no-website turn >3 sentences ({len(rep_sents)})] {rep}"
+                        sales_moment_logs.append(f"MOMENT_NO_WEBSITE | U={msg!r} -> A={rep!r}")
+                    if not had_phys_explained and (prof_after.get("has_physical_shop") or any(tok in msg.lower() for tok in ("offline", "shop కూడా"))):
+                        if not fired_no_web_here:
+                            assert ("bill" in low_r or "బిల్" in rep) and ("stock" in low_r or "స్టాక్" in rep), f"FAIL [offline-shop turn missed billing+stock] {title} {msg!r}: {rep}"
+                            had_phys_explained = True
+                            sales_moment_logs.append(f"MOMENT_OFFLINE_SHOP | U={msg!r} -> A={rep!r}")
+                    elif not had_phys_explained and mem.get("offline_shop_explained"):
+                        had_phys_explained = True
+                        sales_moment_logs.append(f"MOMENT_OFFLINE_SHOP_DEFERRED | U={msg!r} -> A={rep!r}")
+                    if not had_insta_explained and ("instagram" in [str(c).lower() for c in (prof_after.get("sales_channels") or [])] or "instagram" in msg.lower()):
+                        if ("instagram" in low_r or "insta" in low_r or "dm" in low_r or "ఇన్‌స్టా" in rep) and ("website" in low_r or "link" in low_r or "direct" in low_r):
+                            had_insta_explained = True
+                            sales_moment_logs.append(f"MOMENT_INSTAGRAM | U={msg!r} -> A={rep!r}")
+                        elif fired_no_web_here:
+                            # Deferred cleanly to next turn so this turn stays <= 3 sentences
+                            assert mem.get("deferred_sales_moment") == "instagram" or not mem.get("instagram_dm_explained")
+                    elif not had_insta_explained and mem.get("instagram_dm_explained"):
+                        had_insta_explained = True
+                        sales_moment_logs.append(f"MOMENT_INSTAGRAM_DEFERRED | U={msg!r} -> A={rep!r}")
+                    if cur_hw in {"yes", "no"}:
+                        had_website_known = True
+                    if prof_after.get("sales_channels"):
+                        had_channels_known = True
+                    if re.search(r"\bsir\b", rep, re.I):
+                        saw_sir = True
+                    if re.search(r"\bmadam\b|\bma'?am\b", rep, re.I):
+                        saw_madam = True
+                    assert not (saw_sir and saw_madam), f"FAIL [mixed sir & madam in same call] {title}: {rep}"
+                    if "కొన్ని నిమిషాల్లోనే ready అవుతుంది" in rep or "ready in a few minutes" in rep.lower():
+                        assert not seen_pitch, f"FAIL [repeated website-in-minutes pitch] {title}: {rep}"
+                        seen_pitch = True
+                    for s in re.split(r"(?<=[.!?।])\s+", rep):
+                        sn = re.sub(r"\s+", " ", s.strip().lower())
+                        if s.strip().endswith("?") and len(sn.split()) >= 3:
+                            assert sn not in seen_questions, f"FAIL [repeated question '{s}'] {title}: {rep}"
+                            seen_questions.add(sn)
+                    if len(sample_replies) < 5 and len(rep.split()) >= 6 and t_res.get("stage_label") not in {"DEMO_BOOKING", "DEMO_STEP_5_REPEAT_BOOKING"}:
+                        sample_replies.append({"user": msg, "reply": rep, "latency_ms": t_res["latency_ms"]})
+
+                _print_transcript(f"PART 2 LIVE ({orch_mod.settings.GEMINI_MODEL}): {title}", opening, turns)
+                for sm_l in sales_moment_logs:
+                    print(f"  [{sm_l}]")
+                passed_scenarios += 1
+                scenario_results.append(f"PASS: {title}")
+            except Exception as exc:
+                _print_transcript(f"PART 2 LIVE PARTIAL/FAIL ({orch_mod.settings.GEMINI_MODEL}): {title} -> {exc}", opening, turns)
+                scenario_results.append(f"FAIL: {title} ({exc.__class__.__name__}: {exc})")
+
+    asyncio.run(asyncio.wait_for(_run_all(), timeout=180.0))
+    avg_ms = round(sum(all_latencies) / max(1, len(all_latencies)), 1)
+    pct = round(100.0 * passed_scenarios / len(transcript_scenarios), 1)
+    print(f"\nLIVE_SUITE_SUMMARY model={orch_mod.settings.GEMINI_MODEL} passed={passed_scenarios}/{len(transcript_scenarios)} ({pct}%) turns={len(all_latencies)} avg_reply_ms={avg_ms}")
+    for rline in scenario_results:
+        print(f"  {rline}")
+    for i, sr in enumerate(sample_replies, 1):
+        print(f"SAMPLE_{i} ({sr['latency_ms']}ms) U={sr['user']!r} -> A={sr['reply']!r}")
+    assert passed_scenarios == len(transcript_scenarios), "; ".join(scenario_results)
+
+
+def test_35_fragment_wait_1450ms_vs_complete_short_answers():
+    """Verify 1450 ms incomplete-fragment hangover applies ONLY to unfinished fragments ('ఆ.', 'మరో.', 'మాది.', 'మేము.'), never complete short answers ('లేదు', 'హా', 'అవును', 'okay', 'చేయండి')."""
+    import json
+    import subprocess
+
+    hook_path = (Path(__file__).resolve().parents[2] / "src" / "hooks" / "useVoiceAssistant.js").resolve()
+    hook_src = hook_path.read_text(encoding="utf-8")
+    # Evaluate exact exported VAD constants and isIncompleteUtteranceTranscript directly from source
+    start_i = hook_src.index("export const SILENCE_HANGOVER_MS")
+    end_i = hook_src.index("const BACKCHANNEL_MIN_SPEECH_MS")
+    vad_code = hook_src[start_i:end_i].replace("export ", "")
+    node_script = f"""
+{vad_code}
+const hangoverMs = (text) =>
+  isIncompleteUtteranceTranscript(text, 450)
+    ? INCOMPLETE_SILENCE_HANGOVER_MS
+    : SHORT_SPEECH_HANGOVER_MS;
+
+const fragments = ["ఆ.", "మరో.", "మాది.", "మేము."];
+const completes = ["లేదు", "హా", "అవును", "okay", "చేయండి", "లేదు.", "హా.", "అవును.", "okay.", "చేయండి."];
+
+const out = {{
+  incompleteMs: INCOMPLETE_SILENCE_HANGOVER_MS,
+  shortMs: SHORT_SPEECH_HANGOVER_MS,
+  silenceMs: SILENCE_HANGOVER_MS,
+  fragments: Object.fromEntries(fragments.map((x) => [x, hangoverMs(x)])),
+  completes: Object.fromEntries(completes.map((x) => [x, hangoverMs(x)])),
+}};
+console.log(JSON.stringify(out));
+"""
+    res = subprocess.run(
+        ["node", "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    data = json.loads(res.stdout.strip())
+    assert data["incompleteMs"] == 1450
+    assert data["shortMs"] == 650
+    assert "adaptiveHangover = looksIncomplete" in hook_src
+    for frag, ms in data["fragments"].items():
+        assert ms == 1450, f"Fragment {frag!r} got {ms}ms (expected 1450ms)"
+    for comp, ms in data["completes"].items():
+        assert ms == 650, f"Complete short answer {comp!r} got {ms}ms (must NOT wait 1450ms)"
+
+
+def test_36_three_sales_moments_enforced_even_if_llm_skips_them(scenario_env):
+    """Verify all 3 mandatory sales moments (no website, offline shop billing+stock, Instagram -> direct website) execute cleanly in-turn via _enforce_mandatory_sales_moments."""
+    mem = _new_call_memory()
+    prof = orch_mod.get_or_init_customer_profile(mem)
+    prof["business_type"] = "Clothing Shop"
+
+    # Moment 1: has_website becomes "no" -> even if LLM only asked a question, reply MUST include instant-website + bank/no-commission + question
+    orch_mod._validate_and_apply_turn_extracted_facts(
+        {"has_website": "no"},
+        prof,
+        mem,
+        clean_query="website ఏమీ లేదమ్మా",
+    )
+    m1 = orch_mod._compute_pending_sales_moments(prof, mem, "website ఏమీ లేదమ్మా")
+    assert m1["no_website"] is True
+    r1 = orch_mod._enforce_mandatory_sales_moments(
+        "అవునా, పర్లేదు. మరి ఇప్పుడు orders ఎలా తీసుకుంటున్నారు?",
+        moments=m1,
+        profile=prof,
+        call_memory=mem,
+        hon="sir",
+        language="Telugu",
+    )
+    assert "నిమిషాల్లో" in r1 and "bank account" in r1 and "commission తీసుకోము" in r1 and "?" in r1
+
+    # Moment 2: Offline shop mentioned -> reply MUST explain shop billing + stock in one place
+    orch_mod._validate_and_apply_turn_extracted_facts(
+        {"sales_channels": ["WhatsApp"], "has_physical_shop": True},
+        prof,
+        mem,
+        clean_query="WhatsApp లో orders తీసుకుంటున్నాం. Offline shop కూడా ఉంది.",
+    )
+    m2 = orch_mod._compute_pending_sales_moments(prof, mem, "WhatsApp లో orders తీసుకుంటున్నాం. Offline shop కూడా ఉంది.")
+    assert m2["offline_shop"] is True
+    r2 = orch_mod._enforce_mandatory_sales_moments(
+        "అర్థమైంది.",
+        moments=m2,
+        profile=prof,
+        call_memory=mem,
+        hon="sir",
+        language="Telugu",
+    )
+    assert "bill generate చేయొచ్చు" in r2 and "stock" in r2.lower() and "ఒకే చోట" in r2
+
+    # Moment 3: No website + Instagram in same turn -> delivers no_website first (<=3 sents) and defers Instagram to next turn
+    mem_ig = _new_call_memory()
+    prof_ig = orch_mod.get_or_init_customer_profile(mem_ig)
+    prof_ig["business_type"] = "Clothing Shop"
+    orch_mod._validate_and_apply_turn_extracted_facts(
+        {"has_website": "no", "sales_channels": ["Instagram"]},
+        prof_ig,
+        mem_ig,
+        clean_query="లేదండి website లేదు, Instagram లో sell చేస్తాం.",
+    )
+    m3 = orch_mod._compute_pending_sales_moments(prof_ig, mem_ig, "లేదండి website లేదు, Instagram లో sell చేస్తాం.")
+    assert m3["no_website"] is True and m3["instagram"] is False
+    assert mem_ig.get("deferred_sales_moment") == "instagram"
+    r3 = orch_mod._enforce_mandatory_sales_moments(
+        "అలాగా. రోజుకి ఎన్ని orders వస్తుంటాయి?",
+        moments=m3,
+        profile=prof_ig,
+        call_memory=mem_ig,
+        hon="sir",
+        language="Telugu",
+    )
+    assert "నిమిషాల్లో" in r3 and "bank account" in r3 and "?" in r3
+    assert len([s for s in re.split(r"(?<=[.!?।])\s+", r3.strip()) if s.strip()]) <= 3
+
+    # Next turn delivers deferred Instagram moment in <=3 sents
+    m3_next = orch_mod._compute_pending_sales_moments(prof_ig, mem_ig, "రోజుకి పదిహేను orders వస్తాయి")
+    assert m3_next["instagram"] is True
+    r3_next = orch_mod._enforce_mandatory_sales_moments(
+        "సరే అండి, పదిహేను orders అంటే బాగుంది.",
+        moments=m3_next,
+        profile=prof_ig,
+        call_memory=mem_ig,
+        hon="sir",
+        language="Telugu",
+    )
+    assert "Instagram" in r3_next and "DMs లో కాకుండా" in r3_next and "website లోనే order చేసి pay" in r3_next
+    assert len([s for s in re.split(r"(?<=[.!?।])\s+", r3_next.strip()) if s.strip()]) <= 3
+
+    # End-to-end stream_assistant_response single-JSON-call: delivers highest priority moment per turn (<=3 sents) and defers others to next turns
+    async def _run_e2e_stream_sm():
+        import json as _js
+
+        async def _fake_json_stream(**_kwargs):
+            payload = {
+                "extracted_facts": {
+                    "name": None,
+                    "business_type": "Clothing Shop",
+                    "location": None,
+                    "has_website": "no",
+                    "website_platform": None,
+                    "sales_channels": ["Instagram"],
+                    "has_physical_shop": True,
+                    "main_problem": None,
+                    "orders_per_day": None,
+                    "product_count": None,
+                    "needs_pos": True,
+                    "needs_delivery": None,
+                    "interest_level": None,
+                    "objection": None,
+                },
+                "customer_question": None,
+                "intent": "discovery_reply",
+                "reply_text": "అలాగా. రోజుకి ఎన్ని orders వస్తుంటాయి?",
+            }
+            raw = _js.dumps(payload, ensure_ascii=False)
+            for idx in range(0, len(raw), 24):
+                yield raw[idx : idx + 24]
+
+        orig_ref = orch_mod._ORIG_STREAM_GEMINI
+        orch_mod.stream_gemini_chat = _fake_json_stream
+        orch_mod._ORIG_STREAM_GEMINI = _fake_json_stream
+        try:
+            mem_e2e = _new_call_memory()
+            mem_e2e["stage"] = 4
+            evs1 = []
+            async for ev in orch_mod.stream_assistant_response(
+                scenario_env,
+                query="లేదండి website లేదు, Instagram లో sell చేస్తాం, offline shop కూడా ఉంది.",
+                history=[{"role": "assistant", "content": "మీకు ఇప్పటికే ఏమైనా website ఉందా?"}],
+                channel="web",
+                language_override="Telugu",
+                fallback_language="Telugu",
+                call_memory=mem_e2e,
+            ):
+                evs1.append(ev)
+            comp1 = [e for e in evs1 if e.get("event") == "complete"][-1]
+            delta1 = "".join(e.get("text") or "" for e in evs1 if e.get("event") == "delta").strip()
+            assert delta1 == comp1["text"]
+            assert "నిమిషాల్లో" in comp1["text"] and "bank account" in comp1["text"] and "commission తీసుకోము" in comp1["text"]
+            assert "?" in comp1["text"]
+            assert len([s for s in re.split(r"(?<=[.!?।])\s+", comp1["text"].strip()) if s.strip()]) <= 3
+
+            # Turn 2 delivers deferred Instagram moment
+            evs2 = []
+            async for ev in orch_mod.stream_assistant_response(
+                scenario_env,
+                query="రోజుకి ఇరవై orders వస్తాయి",
+                history=[
+                    {"role": "assistant", "content": comp1["text"]},
+                ],
+                channel="web",
+                language_override="Telugu",
+                fallback_language="Telugu",
+                call_memory=mem_e2e,
+            ):
+                evs2.append(ev)
+            comp2 = [e for e in evs2 if e.get("event") == "complete"][-1]
+            assert "Instagram" in comp2["text"] and "DMs లో కాకుండా" in comp2["text"]
+            assert len([s for s in re.split(r"(?<=[.!?।])\s+", comp2["text"].strip()) if s.strip()]) <= 3
+
+            # Turn 3 delivers remaining offline_shop moment on shop management topic fit
+            evs3 = []
+            async for ev in orch_mod.stream_assistant_response(
+                scenario_env,
+                query="షాపులో కూడా customers వస్తుంటారు, ఎలా manage చేయాలి?",
+                history=[
+                    {"role": "assistant", "content": comp2["text"]},
+                ],
+                channel="web",
+                language_override="Telugu",
+                fallback_language="Telugu",
+                call_memory=mem_e2e,
+            ):
+                evs3.append(ev)
+            comp3 = [e for e in evs3 if e.get("event") == "complete"][-1]
+            assert ("bill" in comp3["text"].lower() or "బిల్" in comp3["text"]) and "stock" in comp3["text"].lower()
+            assert len([s for s in re.split(r"(?<=[.!?।])\s+", comp3["text"].strip()) if s.strip()]) <= 3
+        finally:
+            orch_mod.stream_gemini_chat = orig_ref
+            orch_mod._ORIG_STREAM_GEMINI = orig_ref
+
+    asyncio.run(_run_e2e_stream_sm())
+
+
+def test_37_outage_retry_fallback_model_hold_line_callback(scenario_env, monkeypatch: pytest.MonkeyPatch, caplog):
+    """Verify fast retries (~300ms), fallback model switch on 503, Pooja outage audio + CRM callback when all fail, and ts logging."""
+    import app.services.gemini_service as gem_mod
+    import app.api.routes.voice_ws as ws_mod
+    from app.models.customer import Customer
+    from app.models.conversation import Conversation
+    from app.services.sarvam_tts_service import UnifiedVoiceConfig
+
+    assert gem_mod._backoff_seconds(0) == pytest.approx(0.3)
+    assert 0.5 <= gem_mod._backoff_seconds(1) <= 0.65
+    assert getattr(orch_mod.settings, "FALLBACK_GEMINI_MODEL", "") == "gemini-3.1-flash-lite"
+
+    # 1. Primary 503 -> seamless switch to FALLBACK_GEMINI_MODEL
+    called_models: List[str] = []
+
+    async def _primary_503_then_fallback(**kwargs):
+        m = kwargs.get("model_override")
+        called_models.append(str(m))
+        if m == orch_mod.settings.GEMINI_MODEL:
+            raise gem_mod.GeminiServiceError(
+                code="GEMINI_SERVER_ERROR",
+                message="busy",
+                status_code=503,
+                retryable=True,
+                model=m,
+                failure_reason="503 UNAVAILABLE",
+            )
+        yield '{"extracted_facts": {}, "customer_question": null, "intent": "discovery_reply", "reply_text": "హలో, మీ business గురించి చెప్పండి."}'
+
+    orig_stream = orch_mod._ORIG_STREAM_GEMINI
+    monkeypatch.setattr(orch_mod, "stream_gemini_chat", _primary_503_then_fallback)
+    monkeypatch.setattr(orch_mod, "_ORIG_STREAM_GEMINI", _primary_503_then_fallback)
+    monkeypatch.setattr(orch_mod.settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(orch_mod.settings, "FALLBACK_GEMINI_MODEL", "gemini-3.1-flash-lite")
+
+    async def _run_fallback_switch():
+        evs = []
+        mem = _new_call_memory()
+        mem["stage"] = 3
+        async for ev in orch_mod.stream_assistant_response(
+            scenario_env,
+            query="హలో చెప్పండి",
+            history=[{"role": "assistant", "content": "Hello sir, నేను MyShopzzy నుంచి Pooja మాట్లాడుతున్నా."}],
+            channel="web",
+            language_override="Telugu",
+            fallback_language="Telugu",
+            call_memory=mem,
+        ):
+            evs.append(ev)
+        comp = [e for e in evs if e.get("event") == "complete"][-1]
+        assert comp["model"] == "gemini-3.1-flash-lite"
+        assert "business" in comp["text"]
+
+    caplog.set_level("WARNING")
+    asyncio.run(_run_fallback_switch())
+    assert called_models == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert any("GEMINI_FALLBACK_MODEL_SWITCH ts=" in r.getMessage() for r in caplog.records)
+
+    # 2. Both primary and fallback fail 503 -> Pooja outage audio + CRM callback saved in PostgreSQL/SQLite
+    async def _both_503(**kwargs):
+        raise gem_mod.GeminiServiceError(
+            code="GEMINI_SERVER_ERROR",
+            message="all models busy",
+            status_code=503,
+            retryable=True,
+            model=kwargs.get("model_override"),
+            failure_reason="503 UNAVAILABLE",
+        )
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(orch_mod, "stream_gemini_chat", _both_503)
+    monkeypatch.setattr(orch_mod, "_ORIG_STREAM_GEMINI", _both_503)
+
+    cust = Customer(
+        name="Outage Test Lead",
+        phone="+919876500001",
+        external_id="IG-OUTAGE-1",
+    )
+    scenario_env.add(cust)
+    scenario_env.commit()
+    scenario_env.refresh(cust)
+    conv = Conversation(customer_id=cust.id, channel="web_voice", language="Telugu", status="active")
+    scenario_env.add(conv)
+    scenario_env.commit()
+    scenario_env.refresh(conv)
+
+    from sqlalchemy.orm import sessionmaker
+    TestSessionLocal = sessionmaker(bind=scenario_env.get_bind(), autocommit=False, autoflush=False)
+    monkeypatch.setattr(ws_mod, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(ws_mod, "get_sarvam_tts_status", lambda: {"ready": True})
+    monkeypatch.setattr(ws_mod, "_ORIG_SYNTH_SARVAM", object())
+
+    async def _fake_static_wav(text: str, **_kwargs):
+        return [b"RIFFfakewavbytes"], ws_mod.get_unified_voice_config(
+            language="Telugu",
+            voice_id="kavitha_te_conversation",
+            sample_rate=22050,
+        )
+
+    monkeypatch.setattr(ws_mod, "get_or_synth_static_reply_wav_chunks", _fake_static_wav)
+
+    sent_frames: List[Dict[str, Any]] = []
+
+    async def _fake_send(frame: Dict[str, Any]) -> None:
+        sent_frames.append(frame)
+
+    mem_o = _new_call_memory()
+    mem_o["stage"] = 6
+
+    async def _run_outage_ws(txt: str, seq_num: int):
+        await ws_mod._execute_streaming_query(
+            safe_send=_fake_send,
+            conversation_id=conv.id,
+            customer_scope_id=cust.id,
+            customer_record=cust,
+            customer_name=cust.name,
+            user_text=txt,
+            requested_language="Telugu",
+            resolved_language="Telugu",
+            detected_code="te-IN",
+            active_tts_provider="sarvam",
+            active_voice_id="kavitha_te_conversation",
+            utterance_id=f"utt-outage-{seq_num}",
+            turn_seq=seq_num,
+            turn_started_at=0.0,
+            is_cancelled=lambda: False,
+            call_memory=mem_o,
+        )
+
+    caplog.clear()
+    # 1st Gemini failure -> asks to repeat, NO callback line, NO session_ended, keeps pending query
+    asyncio.run(_run_outage_ws("మా textile business కోసం custom shipping rules ఎలా ఉంటాయి?", 2))
+    assert any("VOICE_LLM_OUTAGE ts=" in r.getMessage() for r in caplog.records)
+    tts_frames_1 = [f for f in sent_frames if f.get("type") == "tts_audio_chunk"]
+    assert tts_frames_1 and tts_frames_1[0]["voice_id"] == "kavitha_te_conversation"
+    assert "Sorry sir, ఒకసారి మళ్ళీ చెప్తారా?" in tts_frames_1[0]["text"]
+    assert "మళ్ళీ call చేస్తా" not in tts_frames_1[0]["text"]
+    assert mem_o.get("pending_customer_query") == "మా textile business కోసం custom shipping rules ఎలా ఉంటాయి?"
+    assert not any(f.get("type") == "session_ended" for f in sent_frames)
+    scenario_env.refresh(cust)
+    assert cust.follow_up_status != "Callback Requested"
+
+    # 2nd consecutive Gemini failure -> callback line, CRM callback saved, and session ended politely
+    sent_frames.clear()
+    asyncio.run(_run_outage_ws("హలో మళ్ళీ చెప్తున్నా textile business", 3))
+    orch_mod._ORIG_STREAM_GEMINI = orig_stream
+
+    tts_frames_2 = [f for f in sent_frames if f.get("type") == "tts_audio_chunk"]
+    assert tts_frames_2 and tts_frames_2[0]["voice_id"] == "kavitha_te_conversation"
+    assert "network కొంచెం slow గా ఉంది. ఒక్క నిమిషంలో మళ్ళీ call చేస్తా." in tts_frames_2[0]["text"]
+    assert not any(f.get("type") == "error" for f in sent_frames)
+    assert any(f.get("type") == "session_ended" and f.get("end_call") is True for f in sent_frames)
+
+    scenario_env.refresh(cust)
+    assert cust.follow_up_status == "Callback Requested"
+    assert cust.call_outcome == "Callback Requested - Technical Delay"
+
+
+def test_38_no_duplicate_pitch_on_paraphrase_and_3_sentence_cap(scenario_env):
+    """Verify _enforce_mandatory_sales_moments adds NOTHING when LLM paraphrased in its own words and enforces <=3 short sentences."""
+    # 1. Paraphrased no_website (uses "త్వరగా ready", "account లోకి వస్తుంది", "commission")
+    mem1 = _new_call_memory()
+    prof1 = orch_mod.get_or_init_customer_profile(mem1)
+    prof1["business_type"] = "Clothing Shop"
+    prof1["has_website"] = "no"
+    para1 = "అలాగా! మీ clothing shop కి website త్వరగా ready అవుతుంది, customers pay చేసే డబ్బు నేరుగా మీ account లోకి వస్తుంది, ఎటువంటి commission ఉండదు. ఇప్పుడు orders ఎలా వస్తున్నాయి?"
+    out1 = orch_mod._enforce_mandatory_sales_moments(
+        para1,
+        moments={"no_website": True, "instagram": False, "offline_shop": False},
+        profile=prof1,
+        call_memory=mem1,
+        hon="sir",
+        language="Telugu",
+    )
+    assert out1 == para1, f"Expected zero duplication on paraphrased no_website, got: {out1}"
+
+    # 2. Paraphrased offline_shop (uses "bill", "stock")
+    mem2 = _new_call_memory()
+    prof2 = orch_mod.get_or_init_customer_profile(mem2)
+    prof2["has_physical_shop"] = True
+    para2 = "అర్థమైంది. మీ shop లో వచ్చినవాళ్ళకి ఇదే app లో bill ఇవ్వొచ్చు, మొత్తం stock కూడా ఇక్కడే తెలుస్తుంది."
+    out2 = orch_mod._enforce_mandatory_sales_moments(
+        para2,
+        moments={"no_website": False, "instagram": False, "offline_shop": True},
+        profile=prof2,
+        call_memory=mem2,
+        hon="sir",
+        language="Telugu",
+    )
+    assert out2 == para2, f"Expected zero duplication on paraphrased offline_shop, got: {out2}"
+
+    # 3. Paraphrased instagram (uses "Instagram", "link", "direct")
+    mem3 = _new_call_memory()
+    prof3 = orch_mod.get_or_init_customer_profile(mem3)
+    prof3["sales_channels"] = ["Instagram"]
+    para3 = "బాగుంది. మీ Instagram బయోలో website link ఇస్తే వాళ్ళు DM లో అడగకుండా direct గా order చేస్తారు."
+    out3 = orch_mod._enforce_mandatory_sales_moments(
+        para3,
+        moments={"no_website": False, "instagram": True, "offline_shop": False},
+        profile=prof3,
+        call_memory=mem3,
+        hon="sir",
+        language="Telugu",
+    )
+    assert out3 == para3, f"Expected zero duplication on paraphrased instagram, got: {out3}"
+
+    # 4. >3 sentences input + missed moment still caps output to <= 3 sentences
+    mem4 = _new_call_memory()
+    prof4 = orch_mod.get_or_init_customer_profile(mem4)
+    prof4["sales_channels"] = ["Instagram"]
+    verbose_llm = "చాలా బాగుంది. మీరు మంచి designs చేస్తున్నారు. చాలా customers వస్తారు కదా. మీకు రోజుకి ఎన్ని orders వస్తాయి?"
+    out4 = orch_mod._enforce_mandatory_sales_moments(
+        verbose_llm,
+        moments={"no_website": False, "instagram": True, "offline_shop": False},
+        profile=prof4,
+        call_memory=mem4,
+        hon="sir",
+        language="Telugu",
+    )
+    sents4 = [s for s in re.split(r"(?<=[.!?।])\s+", out4.strip()) if s.strip()]
+    assert len(sents4) <= 3, f"Expected <=3 sentences after enforcement, got {len(sents4)}: {out4}"
+    assert "Instagram" in out4 and "DMs లో కాకుండా" in out4
+
+
+def test_39_reply_text_first_streaming_hindi_to_english_and_deferred_topic_fit(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Verify: (1) reply_text streams Sentence 1 immediately before extracted_facts, (2) Hindi->English even under Telugu default, (3) deferred topic-fit + 3-turn TTL."""
+    # 1. Hindi input -> simple English even when language_override='Telugu'
+    lang_res = orch_mod.analyze_multilingual_turn(
+        "मुझे थोड़ा doubt है, price ज्यादा लग रहा है।",
+        "Telugu",
+        detected_code="hi-IN",
+        fallback_language="Telugu",
+    )
+    assert lang_res["response_language"] == "English"
+    assert lang_res["code_mix_style"] == "hindi_to_english"
+
+    # 2. Prompt instructs reply_text FIRST & English-only when language='English'
+    en_prompt = orch_mod._build_call_agent_system_prompt(
+        route="company_specific",
+        lang_instruction="Reply in English.",
+        language="English",
+        channel="web",
+        app_settings=orch_mod.SettingsService(scenario_env).get_cached_default(),
+        identity_verified=False,
+        structured_json_turn=True,
+    )
+    assert en_prompt.index('"reply_text"') < en_prompt.index('"extracted_facts"')
+    assert "ఓహ్, clothes business" not in en_prompt
+
+    # 3. reply_text FIRST streaming emits Sentence 1 BEFORE extracted_facts even arrive, and saves facts before next turn
+    events_seen: List[Dict[str, Any]] = []
+    facts_were_yielded = False
+
+    async def _reply_first_stream(**_kwargs):
+        nonlocal facts_were_yielded
+        yield '{"reply_text": "Sure, MyShopzzy Pro is quite affordable. '
+        yield 'It removes per-order commission fees.", '
+        # Pause before extracted_facts; callers consuming delta must already receive Sentence 1 above!
+        facts_were_yielded = True
+        yield '"extracted_facts": {"orders_per_day": "30", "interest_level": "high"}, "customer_question": null, "intent": "company_specific"}'
+
+    orig_stream = orch_mod._ORIG_STREAM_GEMINI
+    monkeypatch.setattr(orch_mod, "stream_gemini_chat", _reply_first_stream)
+    monkeypatch.setattr(orch_mod, "_ORIG_STREAM_GEMINI", _reply_first_stream)
+
+    async def _run_reply_first():
+        mem_rf = _new_call_memory()
+        mem_rf["stage"] = 6
+        first_delta_before_facts = False
+        async for ev in orch_mod.stream_assistant_response(
+            scenario_env,
+            query="मुझे थोड़ा doubt है, price ज्यादा लग रहा है।",
+            history=[{"role": "assistant", "content": "Do you have a website already?"}],
+            channel="web",
+            language_override="Telugu",
+            fallback_language="Telugu",
+            call_memory=mem_rf,
+        ):
+            events_seen.append(ev)
+            if ev.get("event") == "delta" and not facts_were_yielded:
+                first_delta_before_facts = True
+        return first_delta_before_facts, mem_rf
+
+    got_early_delta, mem_rf = asyncio.run(_run_reply_first())
+    orch_mod._ORIG_STREAM_GEMINI = orig_stream
+    assert got_early_delta is True, "Sentence 1 MUST stream to TTS before extracted_facts arrive"
+    comp_rf = [e for e in events_seen if e.get("event") == "complete"][-1]
+    assert comp_rf["language"] == "English"
+    assert mem_rf["customer_profile"].get("orders_per_day") == "30"
+
+    # 4. Deferred moment topic-fit & 3-turn TTL
+    mem_def = _new_call_memory()
+    prof_def = orch_mod.get_or_init_customer_profile(mem_def)
+    prof_def.update({"business_type": "Clothing", "has_website": "no", "sales_channels": ["Instagram"]})
+    # Dual trigger -> handles no_website, defers instagram (age=0)
+    m0 = orch_mod._compute_pending_sales_moments(prof_def, mem_def, "లేదండి website లేదు, Instagram లో sell చేస్తాం.")
+    assert m0["no_website"] is True and m0["instagram"] is False
+    mem_def["no_website_pitched"] = True
+    assert mem_def.get("deferred_sales_moment") == "instagram"
+
+    # Turn 1 (age=1): Unrelated price objection -> MUST NOT fire Instagram
+    mem_def["assistant_turn_count"] = 2
+    m_age1 = orch_mod._compute_pending_sales_moments(
+        prof_def, mem_def, "price ज्यादा लग रहा है", advance_deferred_age=True
+    )
+    assert m_age1["instagram"] is False
+
+    # Turn 2 (age=2): Another unrelated comparison -> STILL waits
+    mem_def["assistant_turn_count"] = 3
+    m_age2 = orch_mod._compute_pending_sales_moments(
+        prof_def, mem_def, "Pro ఇంకా Advance difference ఏంటి?", advance_deferred_age=True
+    )
+    assert m_age2["instagram"] is False
+
+    # Turn 3 (age=3): TTL reached (3 turns elapsed) -> triggers cleanly!
+    mem_def["assistant_turn_count"] = 4
+    m_age3 = orch_mod._compute_pending_sales_moments(
+        prof_def, mem_def, "సరే తర్వాత చూద్దాం", advance_deferred_age=True
+    )
+    assert m_age3["instagram"] is True
+
+    # Topic-fit turn (orders/customers) triggers IMMEDIATELY even at age=1
+    mem_fit = _new_call_memory()
+    prof_fit = {"has_website": "no", "sales_channels": ["Instagram"]}
+    mem_fit["no_website_pitched"] = True
+    mem_fit["deferred_sales_moment"] = "instagram"
+    mem_fit["deferred_moment_age"] = 0
+    mem_fit["deferred_age_turn_stamp"] = 1
+    mem_fit["assistant_turn_count"] = 2
+    m_fit = orch_mod._compute_pending_sales_moments(
+        prof_fit, mem_fit, "మాకు Instagram ద్వారా orders వస్తాయి", advance_deferred_age=True
+    )
+    assert m_fit["instagram"] is True
+
+
+def test_40_barge_debug_disabled_by_default(monkeypatch: pytest.MonkeyPatch):
+    """Verify BARGE_DEBUG per-chunk/debug logging is OFF by default and controlled by VOICE_BARGE_DEBUG."""
+    import app.api.routes.voice_ws as ws_mod
+
+    monkeypatch.delenv("VOICE_BARGE_DEBUG", raising=False)
+    monkeypatch.setattr(ws_mod.settings, "VOICE_BARGE_DEBUG", False)
+    assert ws_mod._barge_debug_enabled() is False
+
+    monkeypatch.setenv("VOICE_BARGE_DEBUG", "1")
+    assert ws_mod._barge_debug_enabled() is True
+
+
+def test_41_live_call_speech_end_to_first_audio_latency(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Measure real customer-speech-end -> first-audio-chunk latency (median & worst) across a live Gemini + Sarvam Bulbul call."""
+    if not IS_LIVE_LLM:
+        pytest.skip("Set LIVE_LLM_TESTS=1 to measure real speech-end to first-audio latency")
+    from dotenv import dotenv_values
+    env_path = Path(__file__).resolve().parents[1] / ".env"
+    env_sarvam = (dotenv_values(env_path).get("SARVAM_API_KEY") or "").strip() if env_path.exists() else ""
+    sarvam_key = (os.getenv("SARVAM_API_KEY") or orch_mod.settings.SARVAM_API_KEY or env_sarvam).strip()
+    if not sarvam_key:
+        pytest.skip("SARVAM_API_KEY required for real TTS latency check")
+    monkeypatch.setattr(orch_mod.settings, "SARVAM_API_KEY", sarvam_key)
+
+    import statistics
+    import time
+    import app.api.routes.voice_ws as ws_mod
+    from app.models.customer import Customer
+    from app.models.conversation import Conversation
+    from sqlalchemy.orm import sessionmaker
+
+    monkeypatch.setattr(orch_mod.settings, "GEMINI_TIMEOUT_SECONDS", 30.0)
+    TestSessionLocal = sessionmaker(bind=scenario_env.get_bind(), autocommit=False, autoflush=False)
+    monkeypatch.setattr(ws_mod, "SessionLocal", TestSessionLocal)
+
+    cust = Customer(name="Live Speed Test", phone="+919876500099", external_id="IG-SPEED-1")
+    scenario_env.add(cust)
+    scenario_env.commit()
+    scenario_env.refresh(cust)
+    conv = Conversation(customer_id=cust.id, channel="web_voice", language="Telugu", status="active")
+    scenario_env.add(conv)
+    scenario_env.commit()
+    scenario_env.refresh(conv)
+
+    live_turns = [
+        "హా చెప్పండి",
+        "మాది clothing shop అండి.",
+        "website ఏమీ లేదు.",
+        "Instagram ద్వారా orders తీసుకుంటాం.",
+        "Pro ఇంకా Advance difference ఏంటి?",
+        "मुझे थोड़ा doubt है, price ज्यादा लग रहा है।",
+    ]
+    mem = _new_call_memory()
+    opening = orch_mod.build_initial_greeting(language="Telugu")
+    orch_mod.record_call_phrases(opening, mem)
+    mem["stage"] = 1
+
+    first_audio_latencies: List[float] = []
+    turn_logs: List[str] = []
+
+    async def _run_live_ws_call():
+        # Warm TLS + 5 no-website cached Pooja audio variants just like FastAPI startup
+        from app.services.gemini_service import warm_gemini_llm_and_embeddings
+
+        await warm_gemini_llm_and_embeddings()
+        await asyncio.gather(
+            *(
+                ws_mod.get_or_synth_static_reply_wav_chunks(v, language="Telugu")
+                for v in orch_mod.NO_WEBSITE_PITCH_VARIANTS_TE
+            )
+        )
+        for idx, msg in enumerate(live_turns, 1):
+            frames: List[Dict[str, Any]] = []
+
+            async def _capture_send(frame: Dict[str, Any]) -> None:
+                frames.append(frame)
+
+            t_speech_end = time.perf_counter()
+            await ws_mod._execute_streaming_query(
+                safe_send=_capture_send,
+                conversation_id=conv.id,
+                customer_scope_id=cust.id,
+                customer_record=cust,
+                customer_name=cust.name,
+                user_text=msg,
+                requested_language="Telugu",
+                resolved_language="Telugu",
+                detected_code="hi-IN" if re.search(r"[\u0900-\u097F]", msg) else "te-IN",
+                active_tts_provider="sarvam",
+                active_voice_id="kavitha_te_conversation",
+                utterance_id=f"utt-speed-{idx}",
+                turn_seq=idx,
+                turn_started_at=t_speech_end,
+                is_cancelled=lambda: False,
+                call_memory=mem,
+            )
+            audio_frames = [f for f in frames if f.get("type") == "tts_audio_chunk" and not f.get("is_filler")]
+            comp_frames = [f for f in frames if f.get("type") in {"ai_response", "ai_response_complete"}]
+            assert audio_frames, f"Turn {idx} produced no Sarvam audio chunks: {frames}"
+            assert comp_frames, f"Turn {idx} missing ai_response frame: {frames}"
+            metrics = comp_frames[0].get("metrics") or {}
+            raw_fa = (
+                audio_frames[0].get("first_audio_chunk_ms")
+                or metrics.get("speech_end_to_first_audio_ms")
+                or metrics.get("first_audio_chunk_ms")
+                or metrics.get("total_ms")
+            )
+            fa_ms = float(raw_fa) if raw_fa is not None else round((time.perf_counter() - t_speech_end) * 1000.0, 1)
+            if msg == "website ఏమీ లేదు.":
+                assert fa_ms < 1000.0, f"Expected cached no-website turn <1000ms, got {fa_ms}ms"
+            if re.search(r"[\u0900-\u097F]", msg):
+                en_text = str(comp_frames[0].get("text") or "")
+                assert comp_frames[0].get("language") == "English"
+                assert not re.search(r"[\u0C00-\u0C7F]", en_text), (
+                    f"Hindi turn {idx} leaked Telugu text: {en_text!r}"
+                )
+                assert not re.search(r"understand your concern|(?:i'd|i would)\s+be\s+happy\s+to", en_text.lower()), (
+                    f"Hindi->English turn {idx} used call-centre cliché: {en_text!r}"
+                )
+                en_sents = [s for s in re.split(r"(?<=[.!?।])\s+", en_text.strip()) if s.strip()]
+                assert len(en_sents) <= 2, f"English turn {idx} exceeded 2 sentences ({len(en_sents)}): {en_text!r}"
+            first_audio_latencies.append(fa_ms)
+            turn_logs.append(
+                f"Turn {idx}: speech_end_to_first_audio_ms={fa_ms:.1f} total_ms={metrics.get('total_ms')} "
+                f"llm_first_token_ms={metrics.get('llm_first_token_ms')} llm_ms={metrics.get('llm_ms')} "
+                f"lang={comp_frames[0].get('language')} U={msg!r} -> A={comp_frames[0].get('text')!r}"
+            )
+
+    asyncio.run(asyncio.wait_for(_run_live_ws_call(), timeout=180.0))
+    med_ms = round(statistics.median(first_audio_latencies), 1)
+    worst_ms = round(max(first_audio_latencies), 1)
+    print(f"\nLIVE_WS_LATENCY turns={len(first_audio_latencies)} median_first_audio_ms={med_ms} worst_first_audio_ms={worst_ms}")
+    for line in turn_logs:
+        print(f"  {line}")
+    assert len(first_audio_latencies) == len(live_turns)
+
+
+def test_42_no_website_5_cached_variants_and_crisp_english_no_cliches(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Verify 5 distinct cached no-website variants (no repeat in call, LLM skipped) and <=2-sentence non-cliché English replies."""
+    # 1. Verify 5 variants each cover instant-website, bank account, commission, <=3 sents, and distinct orders questions
+    variants = orch_mod.NO_WEBSITE_PITCH_VARIANTS_TE
+    assert len(variants) == 5
+    tail_questions = set()
+    for v in variants:
+        assert "నిమిషాల్లోనే" in v and "bank account" in v and "commission" in v
+        sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", v.strip()) if s.strip()]
+        assert len(sents) <= 3
+        assert sents[-1].endswith("?")
+        tail_questions.add(sents[-1])
+    assert len(tail_questions) == 5, "Each of the 5 variants must end with a different orders question"
+
+    # 2. Pure "website ఏమీ లేదు." hits cached variant without calling Gemini, never repeating in same call
+    async def _fail_if_llm_called(**_kwargs):
+        raise AssertionError("Gemini LLM must NOT be called for pure 'website ఏమీ లేదు.'")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(orch_mod, "stream_gemini_chat", _fail_if_llm_called)
+    monkeypatch.setattr(orch_mod, "_ORIG_STREAM_GEMINI", _fail_if_llm_called)
+
+    seen_picked = set()
+    for trial in range(5):
+        mem = _new_call_memory()
+        mem["stage"] = 4
+        mem["last_goal_label"] = "GOAL_DISCOVER_WEBSITE"
+        mem["used_no_website_variants"] = list(seen_picked)
+        prof = orch_mod.get_or_init_customer_profile(mem)
+        prof["business_type"] = "Clothing"
+
+        async def _run_pure_no_web():
+            evs = []
+            async for ev in orch_mod.stream_assistant_response(
+                scenario_env,
+                query="website ఏమీ లేదు.",
+                history=[{"role": "assistant", "content": "మీకు ఇప్పటికే ఏమైనా website ఉందా?"}],
+                channel="web",
+                language_override="Telugu",
+                fallback_language="Telugu",
+                call_memory=mem,
+            ):
+                evs.append(ev)
+            return evs
+
+        evs = asyncio.run(_run_pure_no_web())
+        comp = [e for e in evs if e.get("event") == "complete"][-1]
+        assert comp["mode"] == "gemini_faq_cache"
+        assert comp["text"] in variants
+        assert comp["text"] not in seen_picked
+        seen_picked.add(comp["text"])
+        assert mem["customer_profile"]["has_website"] == "no"
+    assert len(seen_picked) == 5
+
+    # 3. No-website + extra detail ("Instagram లో sell చేస్తాం") MUST NOT take static shortcut
+    mem_extra = _new_call_memory()
+    prof_extra = orch_mod.get_or_init_customer_profile(mem_extra)
+    assert orch_mod._maybe_pick_cached_no_website_variant(
+        profile_obj=prof_extra,
+        prev_has_website=None,
+        call_memory=mem_extra,
+        clean_query="లేదండి website లేదు, Instagram లో sell చేస్తాం.",
+        prev_last_q="మీకు ఇప్పటికే ఏమైనా website ఉందా?",
+        effective_language="Telugu",
+        route="discovery_reply",
+        early_return_question=None,
+        stage_call_ended=False,
+    ) is None
+
+    # 4. Call-centre clichés stripped and English replies capped to <=2 short sentences
+    cleaned = orch_mod._strip_english_call_centre_cliches(
+        "I completely understand your concern about the price, but Pro is just one thousand nine hundred ninety-nine rupees a year. I'd be happy to show a demo!"
+    )
+    assert "understand your concern" not in cleaned.lower()
+    assert "happy to" not in cleaned.lower()
+    assert cleaned.startswith("Fair point.")
+    assert "one thousand nine hundred ninety-nine rupees" in cleaned
+
+    en_prompt = orch_mod._build_call_agent_system_prompt(
+        route="company_specific",
+        lang_instruction="Reply in English.",
+        language="English",
+        channel="web",
+        app_settings=orch_mod.SettingsService(scenario_env).get_cached_default(),
+        identity_verified=False,
+        response_mode="explain",
+        structured_json_turn=True,
+    )
+    assert "MAX 2 short sentences" in en_prompt
+    assert "I completely understand your concern" in en_prompt
+    assert "Fair point, sir." in en_prompt
+
+
+def test_43_real_spawn_voice_turn_and_exception_outage_recovery(tmp_path, monkeypatch, caplog):
+    """Exercise the real /ws/voice -> _spawn_voice_or_text_turn pipeline for audio_end, text bypass, unhandled exception recovery, and deadline guard."""
+    import base64
+    import io
+    import logging
+    import struct
+    import wave
+
+    from app.api.routes import voice_ws as voice_ws_mod
+    from app.core.database import get_db
+    from app.main import app
+    from app.models.customer import Customer
+    from app.services import sarvam_tts_service as tts_mod
+    from tests.auth_helper import AuthenticatedTestClient, create_test_admin_credentials
+
+    qdrant_module.reset_qdrant_client_cache()
+    monkeypatch.setattr(qdrant_module.settings, "QDRANT_URL", "")
+    monkeypatch.setattr(qdrant_module.settings, "QDRANT_LOCAL_PATH", str(tmp_path / "qdrant_t43"))
+    monkeypatch.setattr(orch_mod.settings, "GEMINI_API_KEY", "test-key")
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=engine, class_=Session
+    )
+
+    def _override_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_db
+    monkeypatch.setattr(voice_ws_mod, "SessionLocal", TestingSessionLocal)
+
+    async def _fake_stt(audio_bytes, **_kwargs):
+        return {
+            "text": "మేము clothing business చేస్తున్నాం sir.",
+            "raw_transcript": "మేము clothing business చేస్తున్నాం sir.",
+            "language": "Telugu",
+            "detected_language": "te-IN",
+            "language_probability": 1.0,
+            "duration_seconds": 1.2,
+            "processing_seconds": 0.03,
+            "stt_ms": 30.0,
+            "request_config": {"model": "saaras:v3", "mode": "codemix"},
+            "ambiguous_entity": None,
+        }
+
+    monkeypatch.setattr(voice_ws_mod, "transcribe_sarvam_audio", _fake_stt)
+    monkeypatch.setattr(
+        voice_ws_mod,
+        "get_sarvam_tts_status",
+        lambda **_kwargs: {
+            "ready": True,
+            "model": "bulbul:v4-flash",
+            "speaker": "kavitha_te_conversation",
+            "active_voice_id": "kavitha_te_conversation",
+        },
+    )
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(struct.pack("<" + "h" * 1600, *([1500] * 1600)))
+    fake_wav = buf.getvalue()
+
+    async def _fake_synth_tts(text, **_kwargs):
+        return tts_mod.SarvamTtsResult(
+            audio_bytes=fake_wav,
+            media_type="audio/wav",
+            provider="sarvam",
+            voice_id="kavitha_te_conversation",
+            sample_rate=16000,
+            latency_ms=12.0,
+        )
+
+    async def _fake_static_chunks(text, **_kwargs):
+        cfg = tts_mod.get_unified_voice_config(language="Telugu", voice_id="kavitha_te_conversation")
+        return [fake_wav], cfg
+
+    monkeypatch.setattr(voice_ws_mod, "synthesize_sarvam_tts", _fake_synth_tts)
+    monkeypatch.setattr(voice_ws_mod, "get_or_synth_static_reply_wav_chunks", _fake_static_chunks)
+    monkeypatch.setattr(tts_mod, "synthesize_sarvam_tts", _fake_synth_tts)
+
+    async def _fake_gemini_stream(*_args, **_kwargs):
+        yield "ఓ, clothing shop ఆ sir! మీకు ఇప్పటికే ఏమైనా website ఉందా sir?"
+
+    monkeypatch.setattr(orch_mod, "stream_gemini_chat", _fake_gemini_stream)
+
+    _admin, admin_token = create_test_admin_credentials(TestingSessionLocal)
+
+    pcm_bytes = struct.pack("<" + "h" * 3200, *([2000] * 3200))
+
+    try:
+        with AuthenticatedTestClient(app, admin_token) as client:
+            # 1. Real live voice path: audio_end -> _spawn_voice_or_text_turn -> streaming reply
+            with client.websocket_connect("/ws/voice?language=Telugu&tts_provider=sarvam&stream=1&auto_greet=0") as ws:
+                started = ws.receive_json()
+                assert started["type"] == "session_started"
+                conv_id = uuid.UUID(started["conversation_id"])
+
+                ws.send_json({"type": "audio_start", "language": "Telugu"})
+                ws.send_bytes(pcm_bytes)
+                ws.send_json(
+                    {
+                        "type": "audio_end",
+                        "mime_type": "audio/pcm",
+                        "sample_rate": 16000,
+                        "utterance_id": "utt-real-voice-1",
+                    }
+                )
+
+                frames = []
+                for _ in range(25):
+                    f = ws.receive_json()
+                    frames.append(f)
+                    if f.get("type") in {"tts_stream_end", "ai_response_complete", "error"}:
+                        break
+
+                types = [f.get("type") for f in frames]
+                assert "transcription" in types
+                assert "ai_text_delta" in types
+                assert "tts_audio_chunk" in types
+                assert "ai_response" in types
+                complete = [f for f in frames if f.get("type") == "ai_response"][-1]
+                assert "clothing" in complete["text"].lower() or "website" in complete["text"].lower()
+
+                # Also verify user_message text-bypass path inside _spawn_voice_or_text_turn
+                ws.send_json(
+                    {
+                        "type": "user_message",
+                        "text": "లేదండి, website లేదు sir.",
+                        "language": "Telugu",
+                        "utterance_id": "utt-real-text-2",
+                    }
+                )
+                t_frames = []
+                for _ in range(25):
+                    f = ws.receive_json()
+                    t_frames.append(f)
+                    if f.get("type") in {"tts_stream_end", "ai_response_complete", "error"}:
+                        break
+                t_types = [f.get("type") for f in t_frames]
+                assert "ai_response" in t_types
+
+            # 2. Force an unhandled exception inside _spawn_voice_or_text_turn and verify outage recovery
+            async def _boom_streaming_query(**_kwargs):
+                raise RuntimeError("simulated crash inside turn")
+
+            monkeypatch.setattr(voice_ws_mod, "_execute_streaming_query", _boom_streaming_query)
+            caplog.clear()
+            with caplog.at_level(logging.ERROR, logger="myshopzzy.voice_ws"):
+                with client.websocket_connect("/ws/voice?language=Telugu&tts_provider=sarvam&stream=1&auto_greet=0") as ws:
+                    started2 = ws.receive_json()
+                    conv_id2 = uuid.UUID(started2["conversation_id"])
+                    cust_id2 = uuid.UUID(started2["customer_id"])
+
+                    ws.send_json({"type": "audio_start", "language": "Telugu"})
+                    ws.send_bytes(pcm_bytes)
+                    ws.send_json(
+                        {
+                            "type": "audio_end",
+                            "mime_type": "audio/pcm",
+                            "sample_rate": 16000,
+                            "utterance_id": "utt-crash-1",
+                        }
+                    )
+
+                    crash_frames = []
+                    for _ in range(20):
+                        f = ws.receive_json()
+                        crash_frames.append(f)
+                        if f.get("type") in {"ai_response_complete", "error"}:
+                            break
+
+                    c_types = [f.get("type") for f in crash_frames]
+                    assert "ai_text_delta" in c_types
+                    assert "tts_audio_chunk" in c_types
+                    assert "ai_response_complete" in c_types
+                    crash_complete = [f for f in crash_frames if f.get("type") == "ai_response_complete"][-1]
+                    assert crash_complete.get("outage_fallback") is True
+                    assert "Sorry sir, ఒకసారి మళ్ళీ చెప్తారా?" in crash_complete["text"]
+
+                    assert any("VOICE_SPAWN_TURN_CRASH" in rec.message for rec in caplog.records)
+
+                    check_db = TestingSessionLocal()
+                    try:
+                        cust_row = check_db.query(Customer).filter(Customer.id == cust_id2).first()
+                        assert cust_row is not None
+                        assert cust_row.follow_up_status != "Callback Requested"
+                    finally:
+                        check_db.close()
+
+                    # 2nd consecutive crash -> saves callback & emits session_ended politely
+                    ws.send_json(
+                        {
+                            "type": "user_message",
+                            "text": "హలో మళ్ళీ చెప్పా",
+                            "language": "Telugu",
+                            "utterance_id": "utt-crash-2",
+                        }
+                    )
+                    crash2_frames = []
+                    for _ in range(20):
+                        f = ws.receive_json()
+                        crash2_frames.append(f)
+                        if f.get("type") in {"session_ended", "error"}:
+                            break
+                    crash2_complete = [f for f in crash2_frames if f.get("type") == "ai_response_complete"][-1]
+                    assert "మళ్ళీ call చేస్తా" in crash2_complete["text"]
+                    assert any(f.get("type") == "session_ended" and f.get("end_call") is True for f in crash2_frames)
+
+                    check_db = TestingSessionLocal()
+                    try:
+                        cust_row = check_db.query(Customer).filter(Customer.id == cust_id2).first()
+                        assert cust_row is not None
+                        assert cust_row.follow_up_status == "Callback Requested"
+                    finally:
+                        check_db.close()
+
+            # 3. Hung turn must leave "Understanding..." via deadline watchdog and emit outage line
+            monkeypatch.setenv("VOICE_TURN_DEADLINE_SECONDS", "0.15")
+
+            async def _hang_streaming_query(**_kwargs):
+                await asyncio.sleep(5.0)
+                return "Telugu"
+
+            monkeypatch.setattr(voice_ws_mod, "_execute_streaming_query", _hang_streaming_query)
+            with client.websocket_connect("/ws/voice?language=Telugu&tts_provider=sarvam&stream=1&auto_greet=0") as ws:
+                _ = ws.receive_json()
+                ws.send_json(
+                    {
+                        "type": "user_message",
+                        "text": "Hello sir",
+                        "language": "Telugu",
+                        "utterance_id": "utt-hang-1",
+                    }
+                )
+                hang_frames = []
+                for _ in range(20):
+                    f = ws.receive_json()
+                    hang_frames.append(f)
+                    if f.get("type") in {"ai_response_complete", "error"}:
+                        break
+                hang_complete = [f for f in hang_frames if f.get("type") == "ai_response_complete"][-1]
+                assert hang_complete.get("outage_fallback") is True
+                assert "Sorry sir, ఒకసారి మళ్ళీ చెప్తారా?" in hang_complete["text"]
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+        qdrant_module.reset_qdrant_client_cache()
+
+
+def test_44_tts_disk_cache_on_demand_stt_audit_and_no_hindi_cache(tmp_path, monkeypatch):
+    """Verify TTS cache persists to disk across memory clears, STT audit stays disabled unless flagged, and no Hindi clips remain."""
+    import io
+    import struct
+    import wave
+
+    from app.services import sarvam_tts_service as tts_mod
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("ENABLE_TTS_STT_AUDIT", raising=False)
+    monkeypatch.setattr(tts_mod, "_TTS_DISK_CACHE_DIR", tmp_path)
+    tts_mod._PREGENERATED_GREETING_CACHE.clear()
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(struct.pack("<" + "h" * 800, *([500] * 800)))
+    dummy_wav = buf.getvalue()
+
+    synth_calls = {"n": 0}
+
+    async def _fake_synth(text, **_kwargs):
+        synth_calls["n"] += 1
+        return tts_mod.SarvamTtsResult(
+            audio_bytes=dummy_wav,
+            media_type="audio/wav",
+            provider="sarvam",
+            voice_id="kavitha_te_conversation",
+            sample_rate=16000,
+            latency_ms=5.0,
+        )
+
+    monkeypatch.setattr(tts_mod, "synthesize_sarvam_tts", _fake_synth)
+
+    try:
+        chunks1, _cfg1 = asyncio.run(
+            tts_mod.get_or_synth_static_reply_wav_chunks(
+                "Hello sir, MyShopzzy నుంచి Kavitha మాట్లాడుతున్నా.",
+                language="Telugu",
+                voice_id="kavitha_te_conversation",
+            )
+        )
+        assert synth_calls["n"] == 1
+        assert len(list(tmp_path.glob("*.wav"))) == 1
+        assert chunks1
+
+        # Simulate restart by wiping in-memory cache; disk cache must serve without re-synthesizing
+        tts_mod._PREGENERATED_GREETING_CACHE.clear()
+        chunks2, _cfg2 = asyncio.run(
+            tts_mod.get_or_synth_static_reply_wav_chunks(
+                "Hello sir, MyShopzzy నుంచి Kavitha మాట్లాడుతున్నా.",
+                language="Telugu",
+                voice_id="kavitha_te_conversation",
+            )
+        )
+        assert synth_calls["n"] == 1
+        assert chunks2 == chunks1
+
+        # Changing text or voice settings must trigger a fresh synthesis and write a new cache file
+        asyncio.run(
+            tts_mod.get_or_synth_static_reply_wav_chunks(
+                "సరే sir, మా team call చేస్తారు.",
+                language="Telugu",
+                voice_id="kavitha_te_conversation",
+            )
+        )
+        assert synth_calls["n"] == 2
+        assert len(list(tmp_path.glob("*.wav"))) == 2
+    finally:
+        tts_mod._PREGENERATED_GREETING_CACHE.clear()
+
+    # STT audit must be a no-op when ENABLE_TTS_STT_AUDIT is not set
+    audit_calls = {"n": 0}
+
+    async def _fail_if_audit_runs(*_args, **_kwargs):
+        audit_calls["n"] += 1
+
+    monkeypatch.setattr(tts_mod, "verify_tts_clip_with_stt", _fail_if_audit_runs)
+    assert tts_mod.schedule_tts_stt_audit(b"123", "test", source="unit") is None
+    assert audit_calls["n"] == 0
+
+    # No Hindi reactions / backchannels / warmups anywhere
+    hi_backchannels = tts_mod.get_backchannel_pool_texts(language="Hindi")
+    assert hi_backchannels
+    assert not any(re.search(r"[\u0900-\u097F]", txt) for txt in hi_backchannels)
+    hi_react = tts_mod.pick_context_reaction(user_text="ठीक है", language="Hindi")
+    assert not re.search(r"[\u0900-\u097F]", hi_react)
+
+    main_src = (BACKEND_DIR / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'language="Hindi"' not in main_src
+    assert '"Hindi"' not in main_src
+
+
+def test_45_time_regression_and_bare_hours_across_ist_times(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Verify bare hours map into DEMO_HOURS (5->17:00, 11->11:00, 3->15:00), 'madam' never triggers 'am', and 8 AM / 2 PM / 6 PM behave accurately."""
+    for hh in (8, 14, 18):
+        now_ist = datetime(2026, 12, 17, hh, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        today_d = now_ist.date()
+
+        # Bare hours without am/pm must map into DEMO_HOURS (10:00-19:00)
+        res_11 = orch_mod.resolve_demo_time_ist("11", target_date=today_d + orch_mod.timedelta(days=1), now_ist=now_ist)
+        assert res_11["status"] == "valid" and res_11["time_24h"] == "11:00"
+        res_3 = orch_mod.resolve_demo_time_ist("3", target_date=today_d + orch_mod.timedelta(days=1), now_ist=now_ist)
+        assert res_3["status"] == "valid" and res_3["time_24h"] == "15:00"
+        res_5 = orch_mod.resolve_demo_time_ist("5", target_date=today_d + orch_mod.timedelta(days=1), now_ist=now_ist)
+        assert res_5["status"] == "valid" and res_5["time_24h"] == "17:00"
+
+        for phrase in ("ఈరోజు 5 o'clock", "5 o'clock madam ఈరోజు", "evening 5 o'clock-కి"):
+            if "ఈరోజు" in phrase:
+                r_day = orch_mod.resolve_demo_day_ist(phrase, now_ist=now_ist)
+                assert r_day["status"] == "valid" and r_day["date"] == today_d
+            r_time = orch_mod.resolve_demo_time_ist(phrase, target_date=today_d, now_ist=now_ist)
+            if hh < 17:
+                assert r_time["status"] == "valid", f"Expected valid at {hh}:00 for {phrase!r}, got {r_time}"
+                assert r_time["time_24h"] == "17:00"
+            else:
+                assert r_time["status"] == "past_today", f"Expected past_today at {hh}:00 for {phrase!r}, got {r_time}"
+                assert "morning 10" not in (r_time.get("nearest_prompt") or "")
+
+    async def _run():
+        # Full turn at 8 AM IST when demo was offered -> "ఈరోజు 5 o'clock చేయండి" must NOT re-ask time and NEVER treat 5 as 5 AM
+        ist_8am = datetime(2026, 12, 17, 8, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        monkeypatch.setattr(orch_mod, "_get_ist_now", lambda now_ist=None: now_ist or ist_8am)
+
+        mem = _new_call_memory()
+        mem["stage"] = 7
+        mem["demo_state"] = "offered"
+        mem["demo_offered"] = True
+        mem["call_state"]["demo_status"] = "offered"
+        t_8am = await _run_turn(scenario_env, query="ఈరోజు 5 o'clock చేయండి", history=[], call_memory=mem)
+        _assert_all_fail_rules([t_8am])
+        assert mem["demo_booking"].get("time_24h") == "17:00"
+        assert t_8am["stage_label"] == "DEMO_STEP_ASK_NAME"
+        assert "morning 10" not in t_8am["reply"]
+        assert "ఏ time" not in t_8am["reply"] and "ఎన్ని గంటలకు" not in t_8am["reply"]
+
+        # Also test "5 o'clock madam ఈరోజు" from offered state at 8 AM
+        mem_m = _new_call_memory()
+        mem_m["stage"] = 7
+        mem_m["demo_state"] = "offered"
+        mem_m["demo_offered"] = True
+        mem_m["call_state"]["demo_status"] = "offered"
+        t_madam = await _run_turn(scenario_env, query="5 o'clock madam ఈరోజు", history=[], call_memory=mem_m)
+        _assert_all_fail_rules([t_madam])
+        assert mem_m["demo_booking"].get("time_24h") == "17:00"
+        assert t_madam["stage_label"] == "DEMO_STEP_ASK_NAME"
+
+    asyncio.run(_run())
+
+
+def test_46_advance_price_line_and_no_double_reaction_or_double_sir(scenario_env, monkeypatch: pytest.MonkeyPatch):
+    """Verify updated Advance price wording and code enforcement of <=1 reaction and <=1 'sir' per reply."""
+    price_te = orch_mod._match_cached_voice_faq(
+        query="Pro plan price ఎంత sir?",
+        language="Telugu",
+        honorific="sir",
+        kb_ready=True,
+        call_memory=_new_call_memory(),
+    )
+    assert price_te is not None
+    assert "పెద్దదైతే" not in price_te
+    assert "వేరే దేశాలకి కూడా అమ్మాలంటే Advance two thousand nine hundred ninety-nine." in price_te
+
+    price_en = orch_mod._match_cached_voice_faq(
+        query="What is the plan price?",
+        language="English",
+        honorific="sir",
+        kb_ready=True,
+        call_memory=_new_call_memory(),
+    )
+    assert price_en is not None
+    assert "larger business" not in price_en.lower()
+    assert "sell internationally" in price_en.lower()
+
+    collapsed = orch_mod.collapse_double_reactions_and_honorifics("అవును sir. అర్థమైంది sir.", max_honorifics=1)
+    assert collapsed == "అవును sir."
+    assert len(re.findall(r"\bsir\b", collapsed, re.IGNORECASE)) <= 1
+
+    collapsed2 = orch_mod.collapse_double_reactions_and_honorifics(
+        "అవును sir. అర్థమైంది sir. మీ shop కి website ready అవుతుంది sir.",
+        max_honorifics=1,
+    )
+    assert "అర్థమైంది" not in collapsed2
+    assert len(re.findall(r"\bsir\b", collapsed2, re.IGNORECASE)) <= 1
+
+    async def _run():
+        async def _double_rx_llm(**_kwargs):
+            yield "అవును sir. అర్థమైంది sir. మీ clothing shop కి website రెడీ అవుతుంది sir."
+
+        monkeypatch.setattr(orch_mod, "stream_gemini_chat", _double_rx_llm)
+        mem = _new_call_memory()
+        mem["stage"] = 6
+        mem["step5_pitched"] = True
+        mem["no_website_pitched"] = True
+        prof = orch_mod.get_or_init_customer_profile(mem)
+        prof["business_type"] = "Clothing & Apparel"
+        prof["has_website"] = "yes"
+        prof["website_platform"] = "Shopify"
+        prof["sales_channels"] = ["Website"]
+        prof["orders_per_day"] = "25"
+        t = await _run_turn(scenario_env, query="అవునండి చాలా కష్టం అవుతోంది", history=[], call_memory=mem)
+        assert len(re.findall(r"\bsir\b", t["reply"], re.IGNORECASE)) <= 1
+        assert not ("అవును" in t["reply"] and "అర్థమైంది" in t["reply"])
+
+    asyncio.run(_run())
+
+
+def test_47_multichannel_acknowledgement_and_honest_ai_unchanged(scenario_env):
+    """Verify multi-channel replies acknowledge channels briefly then focus on main sales point, and AI identity stays honest."""
+    async def _run():
+        mem = _new_call_memory()
+        mem["stage"] = 4
+        prof = orch_mod.get_or_init_customer_profile(mem)
+        prof["business_type"] = "Clothing & Apparel"
+        prof["has_website"] = "yes"
+        prof["has_physical_shop"] = True
+        prof["sales_channels"] = ["Website", "Physical Shop", "WhatsApp"]
+        t_mc = await _run_turn(
+            scenario_env,
+            query="మాకు already website ఉంది, offline shop కూడా ఉంది, WhatsApp లో కూడా orders తీసుకుంటాము",
+            history=[],
+            call_memory=mem,
+        )
+        _assert_all_fail_rules([t_mc])
+        r_low = t_mc["reply"].lower()
+        assert "website" in r_low and "offline shop" in r_low and "whatsapp" in r_low
+        assert "ఒకే చోట" in t_mc["reply"] or "app లో" in t_mc["reply"]
+        assert len(re.findall(r"\bsir\b", t_mc["reply"], re.IGNORECASE)) <= 1
+
+        # Honest AI identity rule preserved
+        intent_ai = orch_mod.classify_conversation_intent("Are you a real person or an AI?")
+        assert intent_ai["route"] == "ai_identity"
+
+    asyncio.run(_run())
+
+
+def test_48_office_background_ambience_service_config_and_endpoint():
+    """Verify subtle office ambience WAV generation, -25..-30 dB mix accuracy, config defaults, API endpoint, and 3-line samples."""
+    import math
+    import wave
+
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from app.core.config import settings
+    from app.main import app
+    from app.services import ambience_service as amb_mod
+
+    assert settings.AMBIENCE_ENABLED is True
+    assert float(settings.AMBIENCE_VOLUME_DB) == pytest.approx(-20.0)
+    assert "CC0" in amb_mod.AMBIENCE_LICENSE
+    assert amb_mod.AMBIENCE_SOURCE
+
+    amb_path = amb_mod.ensure_office_ambience_wav()
+    assert amb_path.is_file()
+    amb_samples, amb_sr = amb_mod._read_wav_pcm16_mono(amb_path.read_bytes())
+    dur_s = len(amb_samples) / float(amb_sr)
+    assert 30.0 <= dur_s <= 60.0
+    # Seamless loop check (1-sample step across end->start boundary)
+    assert abs(float(amb_samples[0] - amb_samples[-1])) < 0.05
+
+    # Generate synthetic 2-second speech WAV and verify mixing level is -25 to -30 dB below speech RMS
+    sr = 22050
+    t = np.arange(sr * 2, dtype=np.float64) / sr
+    speech = 0.22 * np.sin(2.0 * math.pi * 220.0 * t)
+    import io
+
+    dry_buf = io.BytesIO()
+    with wave.open(dry_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(np.clip(np.round(speech * 32767.0), -32768, 32767).astype("<i2").tobytes())
+    dry_wav = dry_buf.getvalue()
+
+    assert amb_mod.mix_office_ambience_into_wav(dry_wav, enabled=False) == dry_wav
+    wet_wav = amb_mod.mix_office_ambience_into_wav(dry_wav, enabled=True, volume_db=-27.0)
+    dry_s, _ = amb_mod._read_wav_pcm16_mono(dry_wav)
+    wet_s, _ = amb_mod._read_wav_pcm16_mono(wet_wav)
+    sp_rms = amb_mod.measure_active_speech_rms(dry_s)
+    noise_rms = float(np.sqrt(np.mean(np.square(wet_s - dry_s))))
+    rel_db = 20.0 * math.log10(noise_rms / sp_rms)
+    assert -30.0 <= rel_db <= -25.0
+
+    # Verify HTTP endpoint + /api/v1/voice/status metadata (without requiring DB session)
+    client = TestClient(app)
+    r_wav = client.get("/api/v1/voice/ambience.wav")
+    assert r_wav.status_code == 200
+    assert r_wav.headers["content-type"].startswith("audio/wav")
+    assert r_wav.content[:4] == b"RIFF"
+
+    # Verify two comparison recordings of 3 Pooja lines exist and match -25..-30 dB
+    sample_dry = BACKEND_DIR / "voice_test" / "ambience" / "sample_without_ambience.wav"
+    sample_wet = BACKEND_DIR / "voice_test" / "ambience" / "sample_with_ambience.wav"
+    assert sample_dry.is_file() and sample_wet.is_file()
+    sd, _ = amb_mod._read_wav_pcm16_mono(sample_dry.read_bytes())
+    sw, _ = amb_mod._read_wav_pcm16_mono(sample_wet.read_bytes())
+    s_rel_db = 20.0 * math.log10(
+        float(np.sqrt(np.mean(np.square(sw - sd)))) / amb_mod.measure_active_speech_rms(sd)
+    )
+    assert -30.0 <= s_rel_db <= -25.0
+
+
+def test_44_pending_customer_query_carryover_and_failure_reset(scenario_env):
+    """Verify pending_customer_query from 1st outage turn is carried into next turn and answered once recovered."""
+    mem = _new_call_memory()
+    mem["stage"] = 3
+    mem["gemini_consecutive_failures"] = 1
+    mem["pending_customer_query"] = "మేము silk sarees business చేస్తున్నామండి"
+
+    ctx = asyncio.run(
+        orch_mod._prepare_turn_context(
+            scenario_env,
+            query="హలో",
+            history=[],
+            channel="web",
+            language_override="Telugu",
+            fallback_language="Telugu",
+            call_memory=mem,
+        )
+    )
+    assert "silk sarees business" in ctx["clean_query"].lower()
+    assert "pending_customer_query" not in mem
+
+
+def test_45_continuous_ambience_frontend_backend_and_log():
+    """Verify continuous -20 dB ambience config, start log string, and zero barge-in/reply stopAmbience calls."""
+    root = Path(__file__).resolve().parents[2]
+    hook_txt = (root / "src" / "hooks" / "useVoiceAssistant.js").read_text(encoding="utf-8")
+    adapter_txt = (root / "src" / "services" / "ttsAdapter.js").read_text(encoding="utf-8")
+    ws_txt = (root / "backend" / "app" / "api" / "routes" / "voice_ws.py").read_text(encoding="utf-8")
+
+    # Continuous ambience must NOT stop on barge_in, speakResponse, or interruptSpeech
+    assert hook_txt.count("stopAmbience?.()") <= 5
+    barge_block = hook_txt.split("const unsubBargeIn = voiceWsClient.on('barge_in'")[1].split("const unsubTtsFallback")[0]
+    assert "stopAmbience" not in barge_block
+    assert "ambience on, file=${url}, volume=${clampedDb}dB" in adapter_txt
+    assert 'logger.info(\n                "ambience on, file=%s, volume=%.1fdB"' in ws_txt
+
+
+def test_46_one_filler_per_turn_and_parallel_gemini_fallback(monkeypatch: pytest.MonkeyPatch):
+    """Verify _hold_line_watchdog never fires if filler_used is set, and stream_gemini_chat races FALLBACK_GEMINI_MODEL after threshold."""
+    from types import SimpleNamespace
+    import app.services.gemini_service as gem_mod
+
+    ws_src = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes" / "voice_ws.py").read_text(encoding="utf-8")
+    hold_block = ws_src.split("async def _hold_line_watchdog()")[1].split("if use_server_sarvam and not effective_clone_id")[0]
+    assert 'tts_stats["filler_used"]' in hold_block
+    filler_block = ws_src.split("async def _filler_watchdog()")[1].split("async def _hold_line_watchdog()")[0]
+    assert 'tts_stats["hold_committed"]' in filler_block
+    assert "async with audio_send_lock:" in filler_block
+
+    # Parallel fallback race: slow primary (> threshold), fast fallback -> fallback wins
+    started_models: List[str] = []
+
+    class _RaceModels:
+        async def generate_content_stream(self, **kwargs):
+            m = kwargs.get("model")
+            started_models.append(str(m))
+            if m == "gemini-slow-primary":
+                await asyncio.sleep(0.35)
+
+                async def _slow():
+                    yield SimpleNamespace(text="slow primary reply")
+
+                return _slow()
+
+            await asyncio.sleep(0.02)
+
+            async def _fast():
+                yield SimpleNamespace(text="fast parallel fallback reply")
+
+            return _fast()
+
+    monkeypatch.setattr(gem_mod.settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        gem_mod.genai,
+        "Client",
+        lambda **_kw: SimpleNamespace(aio=SimpleNamespace(models=_RaceModels())),
+    )
+    gem_mod._CLIENT_CACHE.clear()
+
+    async def _run_race():
+        out = []
+        async for d in gem_mod.stream_gemini_chat(
+            system_prompt="s",
+            context_text="",
+            history=[],
+            query="hi",
+            model_override="gemini-slow-primary",
+            parallel_fallback_model="gemini-fast-fallback",
+            parallel_fallback_seconds=0.05,
+        ):
+            out.append(d)
+        return "".join(out)
+
+    res_text = asyncio.run(_run_race())
+    assert "fast parallel fallback reply" == res_text
+    assert started_models == ["gemini-slow-primary", "gemini-fast-fallback"]
+    assert 'tts_stats["aux_spoken"]' in hold_block and 'tts_stats["aux_spoken"]' in filler_block
+    assert "is_aux_frame" in ws_src
+
+    # Verify overall_first_token_timeout_seconds aborts promptly when both primary and fallback hang
+    class _BothHangModels:
+        async def generate_content_stream(self, **_kwargs):
+            await asyncio.sleep(5.0)
+            async def _never():
+                yield SimpleNamespace(text="never")
+            return _never()
+
+    monkeypatch.setattr(
+        gem_mod.genai,
+        "Client",
+        lambda **_kw: SimpleNamespace(aio=SimpleNamespace(models=_BothHangModels())),
+    )
+    gem_mod._CLIENT_CACHE.clear()
+
+    async def _run_hang_deadline():
+        async for _ in gem_mod.stream_gemini_chat(
+            system_prompt="s",
+            context_text="",
+            history=[],
+            query="hi",
+            model_override="gemini-slow-primary",
+            parallel_fallback_model="gemini-fast-fallback",
+            parallel_fallback_seconds=0.05,
+            overall_first_token_timeout_seconds=0.15,
+        ):
+            pass
+
+    with pytest.raises(gem_mod.GeminiServiceError) as dl_exc:
+        asyncio.run(_run_hang_deadline())
+    assert dl_exc.value.code == "GEMINI_TIMEOUT"
+    assert dl_exc.value.failure_reason == "first_token_deadline"
+
+
